@@ -20,7 +20,7 @@ snap() {  # $1 = label. What init, zygote and system_server each see: mounts, ov
       echo "## /system/priv-app (count)"; ls /system/priv-app | wc -l
       echo "## /system/etc/permissions (count)"; ls /system/etc/permissions | wc -l' > "$d/view.$n.$p" 2>&1
   done
-  cmd overlay list 2>&1 > "$d/overlays.txt"
+  cmd overlay list </dev/null 2>&1 | cat > "$d/overlays.txt"  # pipe: system_server may not write to /data/adb files
   getprop > "$d/props.txt"
 }
 
@@ -33,6 +33,7 @@ run)
     echo "picks: $(cat $V/choices)"
   } > "$OUT/info.txt"
   snap 0-before
+  mv $V/tweaks.log "$OUT/tweaks.log.prev" 2>/dev/null   # so the watcher only sees this apply's log
   logcat -c 2>/dev/null
   # Full log (all buffers) into files that survive a reboot; 8 x 4 MB max.
   logcat -b all -v threadtime -f "$OUT/logcat.txt" -r 4096 -n 8 &
@@ -45,8 +46,9 @@ run)
     i=0; while [ $i -lt 20 ]; do sleep 2; i=$((i+1)); snap "2-after-$(printf %02d $i)"; done
   ) &
   ( sleep 180; kill $LC 2>/dev/null ) &
-  cp $V/tweaks.log "$OUT/tweaks.log.prev" 2>/dev/null
-  sh $M/tweaks.sh apply "$(cat $V/choices)" > "$OUT/apply.out" 2>&1
+  # stdout/stderr to /dev/null, like the module's own service.sh: the apply's `cmd` calls hand their
+  # fds to system_server, which SELinux won't let write to a /data/adb file (Failed transaction).
+  sh $M/tweaks.sh apply "$(cat $V/choices)" </dev/null >/dev/null 2>&1
   echo "apply rc=$? $(date)" >> "$OUT/info.txt"
   cp $V/tweaks.log "$OUT/tweaks.log" ;;
 *) echo "usage: s23dbg.sh run|snap" ;;
