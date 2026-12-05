@@ -1,0 +1,49 @@
+diff --git a/app/src/dev/gitesh/sbmods/ui/SettingsActivity.java b/app/src/dev/gitesh/sbmods/ui/SettingsActivity.java
+index dff3ffb..fe2bf2f 100644
+--- a/app/src/dev/gitesh/sbmods/ui/SettingsActivity.java
++++ b/app/src/dev/gitesh/sbmods/ui/SettingsActivity.java
+@@ -255,7 +255,7 @@ public final class SettingsActivity extends Activity {
+         FrameLayout root = new FrameLayout(this);
+         root.setBackgroundColor(cBg);
+         LinearLayout content = new LinearLayout(this);
+-        content.setOrientation(LinearLayout.VERTICAL);
++        content.setOrientation(LinearLayout.HORIZONTAL);
+         // The wallpaper sits behind the header and the live preview; the settings rise over it as a rounded sheet.
+         final LinearLayout topBox = new LinearLayout(this);
+         topBox.setOrientation(LinearLayout.VERTICAL);
+@@ -1180,7 +1180,7 @@ public final class SettingsActivity extends Activity {
+     private void actionPicker(int slot) {
+         Ui.Dlg[] dlg = new Ui.Dlg[1];
+         LinearLayout list = new LinearLayout(this);
+-        list.setOrientation(LinearLayout.VERTICAL);
++        list.setOrientation(LinearLayout.HORIZONTAL);
+         list.setPadding(0, dp(4), 0, dp(8));
+         int current = cfg.action(slot);
+         LinearLayout saved = cur;
+@@ -1233,7 +1233,7 @@ public final class SettingsActivity extends Activity {
+         Collections.sort(apps, (a, b) -> ((String) a[0]).compareToIgnoreCase((String) b[0]));
+         Ui.Dlg[] dlg = new Ui.Dlg[1];
+         LinearLayout list = new LinearLayout(this);
+-        list.setOrientation(LinearLayout.VERTICAL);
++        list.setOrientation(LinearLayout.HORIZONTAL);
+         String curApp = cfg.action(slot) == Config.ACT_APP ? cfg.app(slot) : null;
+         for (Object[] a : apps) {
+             LinearLayout r = new LinearLayout(this);
+@@ -1288,7 +1288,7 @@ public final class SettingsActivity extends Activity {
+         Collections.sort(apps, (a, b) -> ((String) a[0]).compareToIgnoreCase((String) b[0]));
+         Ui.Dlg[] dlg = new Ui.Dlg[1];
+         LinearLayout list = new LinearLayout(this);
+-        list.setOrientation(LinearLayout.VERTICAL);
++        list.setOrientation(LinearLayout.HORIZONTAL);
+         java.util.List<String> have = gameList();
+         for (Object[] a : apps) {
+             if (have.contains((String) a[1])) continue;
+@@ -2452,7 +2452,7 @@ public final class SettingsActivity extends Activity {
+         final android.app.Dialog dl = new android.app.Dialog(this);
+         dl.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+         LinearLayout sheet = new LinearLayout(this);
+-        sheet.setOrientation(LinearLayout.VERTICAL);
++        sheet.setOrientation(LinearLayout.HORIZONTAL);
+         sheet.setPadding(dp(Ui.S5), dp(10), dp(Ui.S5), dp(Ui.S5));
+         sheet.setBackground(new Ui.Glass(pal.night ? 0xD11E242E : 0xE0FFFFFF, pal.glassBd, pal.glassHi, dp(36), Math.max(1, dp(1))));
+         View handle = new View(this);

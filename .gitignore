@@ -1,0 +1,14 @@
+# never commit: signing keys, secrets
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+pass.txt
+.env
+# build output / large downloads
+build/
+out/
+sdk/
+*.apk
+*.idsig

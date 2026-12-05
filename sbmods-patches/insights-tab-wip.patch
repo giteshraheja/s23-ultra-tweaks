@@ -1,0 +1,766 @@
+diff --git a/README.md b/README.md
+index a16780c..8e17ec2 100644
+--- a/README.md
++++ b/README.md
+@@ -1,7 +1,7 @@
+ # PulseBar
+ 
+ An LSPosed / Vector module for the Samsung status bar (and the Recents screen) on a rooted Galaxy S23 Ultra, plus a settings app.
+-Formerly "StatusBar Mods". Package `dev.gitesh.sbmods` (unchanged), version 3.27.2.
++Formerly "StatusBar Mods". Package `dev.gitesh.sbmods` (unchanged), version 3.30.0.
+ 
+ ## What it does
+ - **Status bar items and positions:** a phone temperature next to the clock (skin, battery or CPU sensor, optional warning colour), a custom clock
+diff --git a/app/AndroidManifest.xml b/app/AndroidManifest.xml
+index 0a397d7..71d8882 100644
+--- a/app/AndroidManifest.xml
++++ b/app/AndroidManifest.xml
+@@ -1,8 +1,8 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+     package="dev.gitesh.sbmods"
+-    android:versionCode="62"
+-    android:versionName="3.27.2">
++    android:versionCode="67"
++    android:versionName="3.30.0">
+ 
+     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="35" />
+ 
+diff --git a/app/src/dev/gitesh/sbmods/HzRules.java b/app/src/dev/gitesh/sbmods/HzRules.java
+new file mode 100644
+index 0000000..f59be22
+--- /dev/null
++++ b/app/src/dev/gitesh/sbmods/HzRules.java
+@@ -0,0 +1,62 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2025-2026 Gitesh Raheja
++package dev.gitesh.sbmods;
++
++import android.content.Context;
++import android.content.Intent;
++import android.content.IntentFilter;
++import android.os.BatteryManager;
++import android.provider.Settings;
++
++/**
++ * "Would this top screen speed really apply now?" The owner's automatic caps (while power saving is on, under a low battery)
++ * win over the speed picked by hand, so a pick above a cap in force asks first. Read only when a speed is picked: no timer.
++ */
++public final class HzRules {
++    private HzRules() {}
++
++    /** A cap in force that is lower than the wanted speed. */
++    public static final class Block {
++        public int cap;              // the speed the screen is held at
++        public boolean psm, low;     // which rule(s) hold it below the wanted speed
++        /** "Power saving is on" / "The battery is low" / both. */
++        public String why() { return psm && low ? "Power saving is on and the battery is low" : psm ? "Power saving is on" : "The battery is low"; }
++        /** One line for the question. */
++        public String question(int want) {
++            return why() + ", and your own rule holds the screen at up to " + cap + " then. Change to " + want + " anyway? "
++                    + "Yes switches that rule off, so " + want + " really applies.";
++        }
++    }
++
++    /** Pure rule: want / caps in times a second (cap 0 = none); null when nothing holds `want` back. */
++    public static Block check(int want, boolean psmOn, int psmCap, boolean lowNow, int lowCap) {
++        Block b = new Block();
++        b.cap = want;
++        if (psmOn && psmCap > 0 && psmCap < want) { b.psm = true; b.cap = Math.min(b.cap, psmCap); }
++        if (lowNow && lowCap > 0 && lowCap < want) { b.low = true; b.cap = Math.min(b.cap, lowCap); }
++        return b.psm || b.low ? b : null;
++    }
++
++    /** The same, read from the phone. `cap` as stored: 0 = no cap (120), else 96 or 60. */
++    public static Block check(Context c, int cap) {
++        try {
++            int want = cap > 0 ? cap : 120;
++            boolean psm = g(c, "low_power", 0) == 1;
++            int lowCap = g(c, "sbmods_hz_low", 0);
++            boolean lowNow = false;
++            if (lowCap > 0) {
++                Intent i = c.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
++                if (i != null) {
++                    int st = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1), l = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 100), s = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
++                    boolean charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL;
++                    lowNow = !charging && s > 0 && l * 100 / s <= g(c, "sbmods_hz_low_at", 20);
++                }
++            }
++            return check(want, psm, g(c, "sbmods_hz_psm", 0), lowNow, lowCap);
++        } catch (Throwable t) { return null; }
++    }
++
++    private static int g(Context c, String k, int d) {
++        try { return Settings.Global.getInt(c.getContentResolver(), k, d); } catch (Throwable t) { return d; }
++    }
++}
+diff --git a/app/src/dev/gitesh/sbmods/Ui.java b/app/src/dev/gitesh/sbmods/Ui.java
+index 57699aa..0d93a41 100644
+--- a/app/src/dev/gitesh/sbmods/Ui.java
++++ b/app/src/dev/gitesh/sbmods/Ui.java
+@@ -369,6 +369,8 @@ public final class Ui {
+         ICONS.put("chevd", "M6 9.5l6 6 6-6");
+         ICONS.put("layout", rr(3, 4, 18, 6, 2) + "|" + rr(3, 14, 8, 6, 2) + "|" + rr(15, 14, 6, 6, 2));
+         ICONS.put("panel", rr(3.5f, 3.5f, 7, 7, 2) + "|" + rr(13.5f, 3.5f, 7, 7, 2) + "|" + rr(3.5f, 13.5f, 7, 7, 2) + "|" + rr(13.5f, 13.5f, 7, 7, 2));
++        ICONS.put("spark", "M12 3.5l2.1 6.4 6.4 2.1-6.4 2.1-2.1 6.4-2.1-6.4-6.4-2.1 6.4-2.1z");
++        ICONS.put("search", circ(10.5f, 10.5f, 6.5f) + "|M15.5 15.5 20.5 20.5");
+         ICONS.put("sys", "M4 7h9M17 7h3M4 17h3M11 17h9|" + circ(15, 7, 2) + "|" + circ(9, 17, 2));
+         ICONS.put("reset", "M4.5 4.5v4h4M5.3 8.5A8 8 0 1 1 4 12");
+         ICONS.put("hole", rr(4, 4, 16, 16, 4.5f) + "|" + circ(12, 9, 1.7f));
+diff --git a/app/src/dev/gitesh/sbmods/hook/Insights.java b/app/src/dev/gitesh/sbmods/hook/Insights.java
+index 79768ff..b42dc87 100644
+--- a/app/src/dev/gitesh/sbmods/hook/Insights.java
++++ b/app/src/dev/gitesh/sbmods/hook/Insights.java
+@@ -11,18 +11,18 @@ import java.util.function.Predicate;
+  * The Insights card's simple rules: numbers in, up to three ranked suggestions out. No Android classes (easy to test),
+  * nothing is read or started here; the caller passes in numbers the panel already has.
+  */
+-final class Insights {
++public final class Insights {
+     private Insights() {}
+ 
+-    static final int MAX = 3;                   // at most this many lines on the card
+-    static final int TOP_MIN_PCT = 30;          // an app counts as heavy at this share of one CPU core (the helper's "top" list)
+-    static final int RAM_MIN_PCT = 90;          // memory this full = tight (the Memory card turns red here). A full swap alone is normal on Samsung and never counts.
+-    static final int IDLE_MIN_DAYS = 7;         // running but not opened for this long = worth a suggestion
++    public static final int MAX = 3;                   // at most this many lines on the card
++    public static final int TOP_MIN_PCT = 30;          // an app counts as heavy at this share of one CPU core (the helper's "top" list)
++    public static final int RAM_MIN_PCT = 90;          // memory this full = tight (the Memory card turns red here). A full swap alone is normal on Samsung and never counts.
++    public static final int IDLE_MIN_DAYS = 7;         // running but not opened for this long = worth a suggestion
+     static final int IDLE_WINDOW_DAYS = 30;     // usage is only looked up this far back
+     static final int LIMIT_END_SEC = 60;        // a limit with less than this left is "nearly over"
+ 
+     static final int HOT = 0, APP = 1, MEMORY = 2, LIMIT = 3, VULKAN = 4, HABIT = 5, IDLE = 6;   // also the rank: lower comes first
+-    static final int HOT_TENTHS = 370;   // the "Phone is N°C" line shows from 37°C
++    public static final int HOT_TENTHS = 370;   // the "Phone is N°C" line shows from 37°C
+ 
+     static final class Item {
+         final int kind;
+diff --git a/app/src/dev/gitesh/sbmods/hook/PanelCards.java b/app/src/dev/gitesh/sbmods/hook/PanelCards.java
+index ee5738d..aa6d337 100644
+--- a/app/src/dev/gitesh/sbmods/hook/PanelCards.java
++++ b/app/src/dev/gitesh/sbmods/hook/PanelCards.java
+@@ -683,16 +683,50 @@ final class PanelCards {
+                     r.setPadding(dp(a, 14), 0, dp(a, 14), 0);
+                     r.setOnClickListener(safe(() -> {
+                         pw.dismiss();
+-                        if (hz != 60 && Global.sint(a, "refresh_rate_mode", 1) == 0) Global.sput(a, "refresh_rate_mode", "1");   // Standard would hold it at 60 whatever the cap
+-                        Global.hzSet(a, hz == 120 ? 0 : hz);
+-                        used(a, "smooth");
+-                        PerfPanel.rebuild(a);
++                        final Runnable set = () -> {
++                            if (hz != 60 && Global.sint(a, "refresh_rate_mode", 1) == 0) Global.sput(a, "refresh_rate_mode", "1");   // Standard would hold it at 60 whatever the cap
++                            Global.hzSet(a, hz == 120 ? 0 : hz);
++                            used(a, "smooth");
++                            PerfPanel.rebuild(a);
++                        };
++                        final dev.gitesh.sbmods.HzRules.Block b = dev.gitesh.sbmods.HzRules.check(a, hz == 120 ? 0 : hz);
++                        if (b == null) set.run(); else askHz(a, b, hz, set);
+                     }));
+                     box.addView(r, new LinearLayout.LayoutParams(-1, dp(a, 48)));
+                 }
+                 if (PerfPanel.pBox != null) pw.showAtLocation(PerfPanel.pBox, Gravity.CENTER, 0, 0);
+             } catch (Throwable t) { Log.w("hz picker: " + t); }
+         }
++        /** The pick is above an automatic cap in force (power saving / low battery): ask; Yes switches that rule off, then applies. */
++        private void askHz(final Activity a, final dev.gitesh.sbmods.HzRules.Block b, final int hz, final Runnable set) {
++            Ui.Pal p = Ui.cur;
++            LinearLayout box = new LinearLayout(a);
++            box.setOrientation(LinearLayout.VERTICAL);
++            box.setPadding(dp(a, 6), dp(a, 6), dp(a, 6), dp(a, 6));
++            box.setBackground(Ui.round(p.night ? 0xFF2B3136 : 0xFFF6F8F9, dp(a, Ui.R_TILE), 1, p.night ? 0xFF434B52 : 0xFFD5DCE0));
++            final android.widget.PopupWindow pw = new android.widget.PopupWindow(box, dp(a, 280), -2, true);
++            pw.setOutsideTouchable(true);
++            pw.setElevation(dp(a, 8));
++            TextView q = tv(a, b.question(hz), 14, p.tx, false);
++            q.setPadding(dp(a, 14), dp(a, 10), dp(a, 14), dp(a, 6));
++            box.addView(q, new LinearLayout.LayoutParams(-1, -2));
++            String[] t = {"Yes, up to " + hz, "Keep up to " + b.cap};
++            for (int i = 0; i < 2; i++) {
++                final boolean yes = i == 0;
++                TextView r = tv(a, t[i], 15, yes ? p.accInk : p.tx, yes);
++                r.setGravity(Gravity.CENTER_VERTICAL);
++                r.setPadding(dp(a, 14), 0, dp(a, 14), 0);
++                r.setOnClickListener(safe(() -> {
++                    pw.dismiss();
++                    if (!yes) return;
++                    if (b.psm) Global.gset(a, "sbmods_hz_psm", "0");
++                    if (b.low) Global.gset(a, "sbmods_hz_low", "0");
++                    set.run();
++                }));
++                box.addView(r, new LinearLayout.LayoutParams(-1, dp(a, 48)));
++            }
++            if (PerfPanel.pBox != null) pw.showAtLocation(PerfPanel.pBox, Gravity.CENTER, 0, 0);
++        }
+         @Override String icon() { return "gauge"; }
+         @Override String state(Activity a) { int v = Global.sint(a, "refresh_rate_mode", 1), c = Global.hzCap(a); return v == 0 ? "Standard · 60" : c > 0 ? "Up to " + c : v == 2 ? "Smooth · 120" : "Smooth · up to 120"; }
+         private TextView stateT;
+diff --git a/app/src/dev/gitesh/sbmods/hook/TapActions.java b/app/src/dev/gitesh/sbmods/hook/TapActions.java
+index 1a57a79..9b9a14b 100644
+--- a/app/src/dev/gitesh/sbmods/hook/TapActions.java
++++ b/app/src/dev/gitesh/sbmods/hook/TapActions.java
+@@ -249,10 +249,10 @@ final class TapActions {
+                 case Config.ACT_AUTO_BRIGHT: toggleAutoBrightness(ctx); break;
+                 case Config.ACT_HZ_NEXT: {
+                     int cur = Global.hzCap(ctx), next = cur == 0 ? 96 : cur == 96 ? 60 : 0;
+-                    if (Global.hzSet(ctx, next)) toast(ctx, next == 0 ? "Screen: up to 120" : "Screen: up to " + next);
++                    if (Global.hzSet(ctx, next)) toast(ctx, hzSaid(ctx, next));
+                     break;
+                 }
+-                case Config.ACT_HZ_OFF: if (Global.hzSet(ctx, 0)) toast(ctx, "Screen: up to 120"); break;
++                case Config.ACT_HZ_OFF: if (Global.hzSet(ctx, 0)) toast(ctx, hzSaid(ctx, 0)); break;
+                 case Config.ACT_SAVE_NOW: toast(ctx, ScreenSaver.saveNow(ctx) ? "Maximum saving on until the screen comes on" : "Maximum saving off"); break;
+                 default: break;
+             }
+@@ -264,6 +264,13 @@ final class TapActions {
+         }
+     }
+ 
++    /** What the gesture really got: a cap in force (power saving / low battery) is named instead of promising a speed that will not apply. */
++    private static String hzSaid(Context ctx, int cap) {
++        int want = cap == 0 ? 120 : cap;
++        dev.gitesh.sbmods.HzRules.Block b = dev.gitesh.sbmods.HzRules.check(ctx, cap);
++        return b == null ? "Screen: up to " + want : "Screen: " + want + " chosen, but held at " + b.cap + " (" + b.why().toLowerCase(java.util.Locale.ROOT) + ")";
++    }
++
+     private static void toast(Context ctx, String s) {
+         MAIN.post(() -> Toast.makeText(ctx, s, Toast.LENGTH_SHORT).show());
+     }
+diff --git a/app/src/dev/gitesh/sbmods/ui/SettingsActivity.java b/app/src/dev/gitesh/sbmods/ui/SettingsActivity.java
+index dff3ffb..ba797f7 100644
+--- a/app/src/dev/gitesh/sbmods/ui/SettingsActivity.java
++++ b/app/src/dev/gitesh/sbmods/ui/SettingsActivity.java
+@@ -58,6 +58,7 @@ import dev.gitesh.sbmods.Config;
+ import dev.gitesh.sbmods.Habits;
+ import dev.gitesh.sbmods.Helper;
+ import dev.gitesh.sbmods.PanelLayout;
++import dev.gitesh.sbmods.hook.Insights;
+ import dev.gitesh.sbmods.Ui;
+ import dev.gitesh.sbmods.ZoneLayout;
+ import dev.gitesh.sbmods.items.TempItem;
+@@ -133,8 +134,8 @@ public final class SettingsActivity extends Activity {
+     }
+     private static final String[] ITEM_TITLES = {"Battery icon", "Clock", "Temperature", "Front camera hole", "Wi-Fi icon", "Mobile signal icon"};
+     private static final String[] GESTURE_TITLES = {"Tap", "Double-tap", "Long-press"};
+-    private static final String[] TABS = {"Layout", "Clock", "Panel", "System"};
+-    private static final int T_LAYOUT = 0, T_CLOCK = 1, T_PANEL = 2, T_SYSTEM = 3;
++    private static final String[] TABS = {"Layout", "Clock", "Panel", "System", "Insights"};
++    private static final int T_LAYOUT = 0, T_CLOCK = 1, T_PANEL = 2, T_SYSTEM = 3, T_INSIGHTS = 4;
+     private static final int[] COLORS = {0xFFFF9800, 0xFFF44336, 0xFFFFEB3B, 0xFFE91E63, 0xFF00BCD4, 0xFF4CAF50};
+ 
+     // ------------------------------------------------------------------ state
+@@ -347,8 +348,8 @@ public final class SettingsActivity extends Activity {
+ 
+     // ================================================================ frame: header, preview, bottom bar
+ 
+-    private static final String[] TAB_TITLES = {"Status bar", "Clock", "Panel", "System"};
+-    private static final String[] TAB_ICONS = {"layout", "clock", "panel", "sys"};
++    private static final String[] TAB_TITLES = {"Status bar", "Clock", "Panel", "System", "Insights"};
++    private static final String[] TAB_ICONS = {"layout", "clock", "panel", "sys", "spark"};
+     private TextView titleView;
+     private LinearLayout navBar;
+ 
+@@ -401,13 +402,188 @@ public final class SettingsActivity extends Activity {
+         updatePreview();
+     }
+ 
+-    /** The floating bottom bar: frosted glass, four tabs, the open one in a soft accent pill. */
++    /** The floating bottom bar: frosted glass, five tabs, the open one in a soft accent pill. */
+     private View buildNav() {
+         navBar = new LinearLayout(this);
+         navBar.setPadding(dp(6), dp(6), dp(6), dp(6));
+         navBar.setBackground(Ui.glass(this, pal, Ui.NAV_H / 2f));
+         fillTabs();
+-        return navBar;
++        LinearLayout row = new LinearLayout(this);
++        row.addView(navBar, new LinearLayout.LayoutParams(0, -1, 1));
++        FrameLayout find = new FrameLayout(this);   // on its own, to the right of the tabs
++        find.setBackground(Ui.glass(this, pal, Ui.NAV_H / 2f));
++        ImageView fi = Ui.icon(this, "search", cText, 24);
++        ((FrameLayout.LayoutParams) fi.getLayoutParams()).gravity = Gravity.CENTER;
++        find.addView(fi);
++        find.setContentDescription("Search settings");
++        find.setOnClickListener(v -> showSearch());
++        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(dp(Ui.NAV_H), -1);
++        fp.setMarginStart(dp(Ui.S2));
++        row.addView(find, fp);
++        return row;
++    }
++
++    // ================================================================ search
++
++    /** One findable row. */
++    private static final class Hit {
++        int tab; String card, title, text, adv; boolean setting;
++        String key() { return card + "|" + title; }
++    }
++    private List<Hit> index;                                  // non-null only while buildIndex() runs
++    private final java.util.Map<String, View> rowViews = new java.util.HashMap<>();   // "card|title" -> row, of the tab on screen
++    private String advNow;                                    // while indexing: the Advanced section the rows sit behind
++    private Set<String> touchedSet;
++
++    private String rowKey(String title) { return tab == T_INSIGHTS ? "*|" + title : (cardTitle == null ? "" : cardTitle) + "|" + title; }
++
++    /** Every row helper calls this: remembers the row's view (to scroll to it) and, while indexing, lists it. */
++    private void reg(String title, String sub, View row, boolean setting) {
++        if (title == null || tab == T_INSIGHTS) return;   // the Insights tab only repeats switches that live elsewhere
++        String card = cardTitle == null ? "" : cardTitle;
++        rowViews.put(card + "|" + title, row);
++        if (index == null) return;
++        for (Hit o : index) if (o.card.equals(card) && o.title.equals(title)) return;
++        Hit h = new Hit();
++        h.tab = tab; h.card = card; h.title = title; h.adv = advNow; h.setting = setting;
++        h.text = (title + " " + card + " " + TABS[tab] + " " + (sub == null ? "" : sub)).toLowerCase(Locale.ROOT);
++        index.add(h);
++    }
++
++    private Set<String> touched() {
++        if (touchedSet == null) touchedSet = new HashSet<>(prefs.getStringSet("touched", Collections.<String>emptySet()));
++        return touchedSet;
++    }
++
++    /** The owner changed this setting: it leaves the "not touched yet" list. */
++    private void touch(String key) {
++        if (touched().add(key)) prefs.edit().putStringSet("touched", new HashSet<>(touchedSet)).apply();
++    }
++
++    /** Lists the rows of every tab by drawing each tab once (only when search opens), then draws the open tab again. */
++    private List<Hit> buildIndex() {
++        List<Hit> out = new ArrayList<>();
++        final int keep = tab, y = scroll.getScrollY();
++        index = out;
++        try {
++            for (int t = 0; t < TABS.length; t++) if (t != T_INSIGHTS) { tab = t; build(); }
++        } catch (Throwable ignored) {
++        } finally {
++            index = null; advNow = null; tab = keep;
++            build();
++            scroll.post(() -> scroll.scrollTo(0, y));
++        }
++        return out;
++    }
++
++    private void showSearch() {
++        final List<Hit> all = buildIndex();
++        final android.app.Dialog dl = new android.app.Dialog(this);
++        dl.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
++        LinearLayout sheet = new LinearLayout(this);
++        sheet.setOrientation(LinearLayout.VERTICAL);
++        sheet.setPadding(dp(Ui.S4), dp(10), dp(Ui.S4), dp(Ui.S3));
++        sheet.setBackground(new Ui.Glass(pal.night ? 0xF01E242E : 0xF5FFFFFF, pal.glassBd, pal.glassHi, dp(36), Math.max(1, dp(1))));
++        sheet.setFocusableInTouchMode(true);   // the keyboard stays down until the field is tapped, so the lists show first
++        View handle = new View(this);
++        handle.setBackground(round((pal.tx2 & 0x00FFFFFF) | 0x8C000000, dp(3), 0, 0));
++        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(dp(40), dp(5));
++        hp.gravity = Gravity.CENTER_HORIZONTAL;
++        hp.bottomMargin = dp(Ui.S3);
++        sheet.addView(handle, hp);
++        final EditText q = field("");
++        q.setHint("Search settings");
++        q.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
++        sheet.addView(q, new LinearLayout.LayoutParams(-1, dp(48)));
++        final LinearLayout list = new LinearLayout(this);
++        list.setOrientation(LinearLayout.VERTICAL);
++        int maxH = Math.round(getResources().getDisplayMetrics().heightPixels * 0.55f);
++        sheet.addView(new MaxHeightScroll(this, maxH, list), new LinearLayout.LayoutParams(-1, -2));
++        q.addTextChangedListener(new TextWatcher() {
++            @Override public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
++            @Override public void onTextChanged(CharSequence c, int a, int b, int d) {}
++            @Override public void afterTextChanged(Editable e) { fillSearch(list, all, e.toString(), dl); }
++        });
++        FrameLayout wrap = new FrameLayout(this);
++        wrap.setPadding(dp(8), 0, dp(8), dp(8));
++        wrap.addView(sheet);
++        dl.setContentView(wrap);
++        android.view.Window w = dl.getWindow();
++        if (w != null) {
++            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
++            w.setGravity(Gravity.BOTTOM);
++            w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
++            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
++            w.setDimAmount(pal.night ? 0.55f : 0.42f);
++            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
++        }
++        fillSearch(list, all, "", dl);
++        dl.show();
++    }
++
++    /** Top: the two rows opened from search last. Below: what matches, or (nothing typed) the settings not changed yet. */
++    private void fillSearch(LinearLayout list, List<Hit> all, String query, android.app.Dialog dl) {
++        list.removeAllViews();
++        String[] words = query.trim().toLowerCase(Locale.ROOT).split("\\s+");
++        boolean empty = query.trim().isEmpty();
++        List<Hit> rec = new ArrayList<>();
++        for (String k : prefs.getString("search_recent", "").split("\n")) for (Hit h : all) if (h.key().equals(k)) { rec.add(h); break; }
++        if (!rec.isEmpty()) {
++            searchHead(list, "Last opened");
++            for (Hit h : rec) searchRow(list, h, dl);
++        }
++        List<Hit> res = new ArrayList<>();
++        for (Hit h : all) {
++            if (rec.contains(h)) continue;
++            boolean ok;
++            if (empty) ok = h.setting && !touched().contains(h.key()) && !touched().contains("*|" + h.title);
++            else { ok = true; for (String wd : words) if (!h.text.contains(wd)) { ok = false; break; } }
++            if (ok) res.add(h);
++        }
++        searchHead(list, empty ? (res.isEmpty() ? "You have changed every setting" : "Not touched yet (" + res.size() + ")") : res.isEmpty() ? "Nothing found" : "Results (" + res.size() + ")");
++        for (Hit h : res) searchRow(list, h, dl);
++    }
++
++    private void searchHead(LinearLayout list, String t) {
++        TextView v = Ui.text(this, t, Ui.T_SECTION, pal.accInk, 600);
++        v.setPadding(dp(4), dp(Ui.S4), 0, dp(4));
++        list.addView(v);
++    }
++
++    private void searchRow(LinearLayout list, final Hit h, final android.app.Dialog dl) {
++        LinearLayout r = new LinearLayout(this);
++        r.setOrientation(LinearLayout.VERTICAL);
++        r.setGravity(Gravity.CENTER_VERTICAL);
++        r.setMinimumHeight(dp(Ui.ROW_H));
++        r.setPadding(dp(4), dp(6), dp(4), dp(6));
++        r.setBackground(ripple(0));
++        r.addView(Ui.text(this, h.title, Ui.T_BODY, cText, 500));
++        r.addView(Ui.text(this, TABS[h.tab] + (h.card.isEmpty() ? "" : "  ›  " + h.card), Ui.T_CAPTION, cSub, 400));
++        r.setOnClickListener(v -> {
++            String old = prefs.getString("search_recent", "");
++            String keepOld = "";
++            for (String k : old.split("\n")) if (!k.isEmpty() && !k.equals(h.key())) { keepOld = k; break; }
++            prefs.edit().putString("search_recent", h.key() + (keepOld.isEmpty() ? "" : "\n" + keepOld)).apply();
++            dl.dismiss();
++            openHit(h);
++        });
++        list.addView(r, new LinearLayout.LayoutParams(-1, -2));
++    }
++
++    /** Goes to the row: its tab, its Advanced section opened if it sits behind one, scrolled into view, one blink. */
++    private void openHit(Hit h) {
++        if (h.adv != null) prefs.edit().putBoolean("adv_" + h.adv, true).apply();
++        if (tab != h.tab) switchTab(h.tab); else build();
++        scroll.postDelayed(() -> {
++            View r = rowViews.get(h.key());
++            if (r == null || !r.isAttachedToWindow()) return;
++            android.graphics.Rect rc = new android.graphics.Rect();
++            r.getDrawingRect(rc);
++            page.offsetDescendantRectToMyCoords(r, rc);
++            scroll.smoothScrollTo(0, Math.max(0, rc.top - dp(96)));
++            r.setAlpha(0.25f);
++            r.animate().alpha(1f).setStartDelay(250).setDuration(900).start();
++        }, 200);
+     }
+ 
+     private void fillTabs() {
+@@ -457,12 +633,15 @@ public final class SettingsActivity extends Activity {
+         chipViews.clear();
+         chipActive = -1;
+         resetNow.clear();
++        rowViews.clear();
++        advNow = null;
+         cur = page;
+         previewHolder.setVisibility(tab == T_LAYOUT || tab == T_CLOCK ? View.VISIBLE : View.GONE);   // the preview only helps these two
+         switch (tab) {
+             case T_CLOCK: buildClock(); buildTemp(); break;
+             case T_PANEL: buildPanel(); break;
+             case T_SYSTEM: buildSystem(); break;
++            case T_INSIGHTS: buildInsights(); break;
+             default: buildLayout(); buildBack(); break;
+         }
+         fillChips();
+@@ -538,7 +717,7 @@ public final class SettingsActivity extends Activity {
+         group("Smart suggestions");
+         cardResetAction(() -> { cfg.smartOn = new Config().smartOn; apply(); putGl("sbmods_smart", cfg.smartOn ? "1" : "0"); });
+         switchRow("Smart suggestions", "The mod notices things and offers a fix. When it is off, it never checks anything.",
+-                cfg.smartOn, v -> { cfg.smartOn = v; apply(); putGl("sbmods_smart", v ? "1" : "0"); });   // the Overview panel (launcher process) reads the global
++                cfg.smartOn, this::setSmart);
+         if (cfg.smartOn) {
+             divider();
+             switchRow("Restart apps still on OpenGL", "When Vulkan is on, an app you open may still use the old renderer. If so, it is closed and reopened once so it can switch. Each app is restarted at most once until the phone restarts. Unsaved work in that app is lost.",
+@@ -601,6 +780,150 @@ public final class SettingsActivity extends Activity {
+                 + "If an app uses the older OpenGL, it can offer to switch the phone to Vulkan. If you often slow the phone down by hand in the same app, the Overview panel can offer to do it for you. Nothing happens until you say Yes, and each time it does, a message tells you. It only checks when you open an app, never in the background. It needs the root helper to be running.");
+     }
+ 
++    private void setSmart(boolean v) { cfg.smartOn = v; apply(); putGl("sbmods_smart", v ? "1" : "0"); }   // the Overview panel (launcher process) reads the global
++
++    // ================================================================ Insights tab
++
++    /** Opens a card on another tab (card titles are the anchors). */
++    private void openCard(int t, String title) {
++        switchTab(t);
++        scroll.postDelayed(() -> { for (int i = 0; i < anchors.size(); i++) if (title.equals(anchors.get(i)[0])) { jumpTo(i); return; } }, 150);
++    }
++
++    private void optionsRow(int t, String card) {
++        divider();
++        actionRow("Open its options", null, cAccent, v -> openCard(t, card));
++    }
++
++    /** "A, B, C and 2 more" from package names. */
++    private String appNames(java.util.List<String> pkgs) {
++        StringBuilder sb = new StringBuilder();
++        for (int i = 0; i < pkgs.size() && i < 4; i++) {
++            String n = appLabel(pkgs.get(i));
++            sb.append(i == 0 ? "" : ", ").append(n != null ? n : pkgs.get(i));
++        }
++        if (pkgs.size() > 4) sb.append(" and ").append(pkgs.size() - 4).append(" more");
++        return sb.toString();
++    }
++
++    /**
++     * Insights tab: one card per thing the mod notices or does by itself, with what it is doing right now and its switch
++     * (or a jump to its options). Everything shown is read once when the tab is drawn, from the options and the mod's
++     * global settings: no root, no timer.
++     */
++    private void buildInsights() {
++        final boolean smart = cfg.smartOn;
++        final String off = "Off, because Smart suggestions is off";
++        final String rules = glStr("sbmods_rules"), keep = glStr("sbmods_keep");
++
++        group("Master switch");
++        switchRow("Smart suggestions", "Turns the next five cards (Live checks to Vulkan check) on or off together. When it is off, they never check anything.", smart, this::setSmart);
++        endGroup(null);
++
++        group("Live checks");
++        boolean cardOn = PanelLayout.order(glStr(PanelLayout.SETTING), PanelLayout.DEFAULTS).contains("insights");
++        statusRow("Right now", !smart ? off : cardOn ? "On. Worked out each time you open the Performance panel." : "Not shown: the Insights card is switched off under Panel, Panel cards");
++        divider();
++        infoRow("• Phone at " + Math.max(Insights.HOT_TENTHS, gl("sbmods_cool_at", 360)) / 10 + "°C or warmer: Cool down\n"
++                + "• An app using " + Insights.TOP_MIN_PCT + "% of a CPU core in the background: Stop\n"
++                + "• Memory " + Insights.RAM_MIN_PCT + "% full: Deep clean\n"
++                + "• A speed limit left on while charging, or about to end: Full speed\n"
++                + "• Vulkan off after a restart: Turn on\n"
++                + "• An app running but not opened for " + Insights.IDLE_MIN_DAYS + " days: Stop", null);
++        endGroup("The Insights card of the Performance panel shows up to " + Insights.MAX + " of these, the most important first, each with one button. "
++                + "Stop force-stops the app: it closes fully and starts again when you open it (or when something wakes it). Nothing is ever disabled or uninstalled, "
++                + "and the phone and call apps, the keyboard, Google's push service and Wi-Fi calling can never be stopped. Find it on the Overview screen: tap a chip to open the Performance panel; the Insights card is on its All page.");
++
++        group("Automatic speed rules");
++        java.util.List<Habits.R> rl = Habits.parseRules(rules);
++        int watching = 0;
++        for (Habits.H x : Habits.parseHabits(glStr("sbmods_habits"))) if (x.count > 0 && Habits.ruleOf(rules, x.pkg) == null) watching++;
++        StringBuilder rs = new StringBuilder();
++        for (Habits.R r : rl) { String n = appLabel(r.pkg); rs.append(rs.length() == 0 ? "" : "\n").append(n != null ? n : r.pkg).append(": ").append(Habits.describe(r)); }
++        statusRow("Right now", !smart ? off : (rl.isEmpty() ? "No rules yet" : rs.toString())
++                + (watching > 0 ? "\nLearning: " + watching + (watching == 1 ? " app" : " apps") + " you slowed down by hand" : ""));
++        optionsRow(T_SYSTEM, "Smart suggestions");
++        endGroup("Learns which apps you slow the phone down in. After " + Habits.NEED_DAYS + " days of doing it by hand in the same app, the Performance panel asks once whether to do it for you. "
++                + "With a Yes, the limit comes on when that app is in front and goes when you leave it. Remove a rule under System, Smart suggestions.");
++
++        group("Apps spared when cleaning");
++        java.util.List<String> kp = new java.util.ArrayList<>();
++        for (Habits.K k : Habits.kept(keep)) kp.add(k.pkg);
++        statusRow("Right now", !smart ? off : kp.isEmpty() ? "None learned yet" : appNames(kp));
++        optionsRow(T_SYSTEM, "Smart suggestions");
++        endGroup("Learns which apps you reopen right after a clean-up. An app you open straight after cleaning twice is left running by the next clean. Remove one under System, Smart suggestions.");
++
++        group("Game mode");
++        int games = gameList().size();
++        statusRow("Right now", !smart ? off : (!"0".equals(glStr("sbmods_game")) ? "On" : "Off") + (games > 0 ? ". Games you added: " + appNames(gameList()) : ""));
++        if (smart) {
++            divider();
++            switchRow("Game mode: full speed for games", null, !"0".equals(glStr("sbmods_game")), v -> putGl("sbmods_game", v ? "1" : "0"));
++            divider();
++            switchRow("Close other apps when a game starts", null, "1".equals(glStr("sbmods_gamesclean")), v -> putGl("sbmods_gamesclean", v ? "1" : "0"));
++        }
++        optionsRow(T_SYSTEM, "Smart suggestions");
++        endGroup("Notices when a game comes to the front and lifts any speed limit while you play. Your earlier limit comes back when you leave the game. It can also close background apps once when a game starts.");
++
++        group("Vulkan check");
++        String gfx = glStr("sbmods_gfx");
++        statusRow("Right now", !smart ? off : ("vulkan".equals(gfx) ? "Graphics: Vulkan" : "Graphics: Samsung's default (OpenGL)")
++                + ("1".equals(glStr("sbmods_smart_noask")) ? ". You chose “Don't ask again”" : ""));
++        if (smart) {
++            divider();
++            switchRow("Restart apps still on OpenGL", null, "1".equals(glStr("sbmods_gfx_restart")), v -> putGl("sbmods_gfx_restart", v ? "1" : "0"));
++        }
++        optionsRow(T_SYSTEM, "Smart suggestions");
++        endGroup("Checks how an app draws the screen the first time you open it, and tells you in a short message. If it uses the older OpenGL, it can offer to switch the phone to Vulkan. It checks once per app, only when you open it.");
++
++        group("Sleep sooner");
++        int sm = Math.max(0, Math.min(3, gl("sbmods_sleep_mode", 0)));
++        statusRow("Right now", SLEEP_MODES[sm] + (sm == 0 ? "" : ". " + dev.gitesh.sbmods.SleepPlan.describe(gl("sbmods_sleep", 0))));
++        optionsRow(T_SYSTEM, "Sleep sooner");
++        endGroup("In Smart mode it learns, hour by hour, how long the phone is left alone after the screen goes off, and lets it reach deep sleep sooner at those hours. It needs a few days, and acts only when the screen turns on or off.");
++
++        group("Screen speed");
++        int psm = gl("sbmods_hz_psm", 0), low = gl("sbmods_hz_low", 0);
++        statusRow("Right now", "While power saving is on: " + HZ_AUTO[hzIdx(psm)].toLowerCase(Locale.ROOT)
++                + "\nBattery below " + gl("sbmods_hz_low_at", 20) + "%: " + HZ_AUTO[hzIdx(low)].toLowerCase(Locale.ROOT));
++        divider();
++        switchRow("Maximum saving while the screen is off", null, gl("sbmods_off_max", 0) == 1, v -> putGl("sbmods_off_max", v ? "1" : "0"));
++        optionsRow(T_SYSTEM, "Screen speed");
++        endGroup("Lowers the screen's top speed by itself while power saving is on or the battery is low, and puts it back afterwards. Maximum saving turns power saving on and automatic sync off while the screen is off, and undoes both when it comes on.");
++
++        group("Speed limits that end by themselves");
++        int cp = gl("sbmods_cpu_pct", 0), gp = gl("sbmods_gpu_pct", 0);
++        boolean lim = (cp > 0 && cp < 100) || (gp > 0 && gp < 100) || gl("sbmods_cool", 0) == 1 || glStr("sbmods_cores").matches(".*[1-9].*");
++        statusRow("Right now", (lim ? "A limit is on" : "No limit on") + ". Limits end after " + gl("sbmods_limit_min", 15) + " minutes; cool-down stops at "
++                + gl("sbmods_cool_at", 360) / 10 + "°C");
++        optionsRow(T_SYSTEM, "CPU and GPU speed");
++        endGroup("A CPU or GPU limit never stays on by mistake: it ends after the time you chose, cool-down ends when the battery is cool, and none survives a restart.");
++
++        group("Tips on the status bar");
++        statusRow("Right now", new String[]{"Never", "Sometimes", "Often"}[Math.max(0, Math.min(2, cfg.tipsMode))]);
++        optionsRow(T_SYSTEM, "Feedback");
++        endGroup("After unlocking, one line now and then reminds you of a gesture you set up or says what is new. Every tip is shown once before any repeats.");
++
++        group("Battery advice");
++        statusRow("Where", "Performance panel, Battery page");
++        endGroup("Reads battery health, idle drain, sleep and screen use in plain words, and says what to do about each. Worked out only when you open that page.");
++
++        group("Self-check");
++        statusRow("Right now", scFacts == null ? "Checking…" : findings.isEmpty() ? "Everything is working"
++                : findings.size() + (findings.size() == 1 ? " thing needs a look" : " things need a look"));
++        optionsRow(T_SYSTEM, "Self-check");
++        endGroup("Looks for what is wrong while this app is open: helper off, a stuck limit, the mod switched off, things Samsung changed. Each finding comes with a fix where there is one.");
++
++        group("Daily backup");
++        statusRow("How it works", "One backup a day in Downloads, the newest " + dev.gitesh.sbmods.Backup.KEEP + " are kept");
++        optionsRow(T_SYSTEM, "Your options");
++        endGroup("Saves your options once a day and deletes the old daily ones. It uses one daily alarm that never wakes the phone by itself, and also checks when you open this app. A backup you save by hand is never deleted.");
++
++        group("Safety guard");
++        statusRow("Always on", "Nothing to set");
++        endGroup("Errors never reach the status bar. Too many errors switch the mod off until the next restart, and a crash loop keeps it off by itself.");
++    }
++
+     /** System tab: what taps do, the root helper and speed limits, the Overview chips, help, and starting over. */
+     private void buildSystem() {
+         buildSelfCheck();
+@@ -1163,6 +1486,7 @@ public final class SettingsActivity extends Activity {
+     private void gestureRow(int slot) {
+         int a = cfg.action(slot);
+         LinearLayout r = rowShell(v -> actionPicker(slot));
++        reg(GESTURE_TITLES[slot % 3], "gesture", r, true);
+         r.addView(labelBlock("tap", GESTURE_TITLES[slot % 3], null, cText, dp(130)), new LinearLayout.LayoutParams(0, -2, 1));
+         TextView val = Ui.text(this, actionName(slot), Ui.T_SECTION, a == Config.ACT_NONE ? cSub : pal.accInk, 600);
+         val.setMaxWidth(dp(190));
+@@ -1215,6 +1539,7 @@ public final class SettingsActivity extends Activity {
+     }
+ 
+     private void pick(int slot, int action) {
++        touch(ITEM_TITLES[slot / 3] + "|" + GESTURE_TITLES[slot % 3]);
+         cfg.setAction(slot, action);
+         apply();
+         refresh();
+@@ -1332,7 +1657,7 @@ public final class SettingsActivity extends Activity {
+         new Thread(() -> {
+             boolean on0 = Helper.isRunning();
+             final boolean on = on0 && !Helper.isCurrent(this) ? Helper.start(this) : on0;   // app was updated: run the new helper
+-            runOnUiThread(() -> { helperChecking = false; boolean changed = helperRunning == null || helperRunning != on; helperRunning = on; if (changed && tab == T_SYSTEM) refresh(); });
++            runOnUiThread(() -> { helperChecking = false; boolean changed = helperRunning == null || helperRunning != on; helperRunning = on; if (changed && (tab == T_SYSTEM || tab == T_INSIGHTS)) refresh(); });
+         }).start();
+     }
+ 
+@@ -1516,7 +1841,7 @@ public final class SettingsActivity extends Activity {
+         group("screenspeed", "Screen speed", null, true);
+         cardResetAction(() -> { setHz(0); putGl("sbmods_hz_psm", "0", "sbmods_hz_low", "0", "sbmods_hz_low_at", "20", "sbmods_off_max", "0"); });
+         int cap = gl("sbmods_hz_max", 0);
+-        segmentedBlock("Top speed of the screen (times a second)", HZ_LABELS, cap == 96 ? 1 : cap == 60 ? 2 : 0, i -> setHz(i == 1 ? 96 : i == 2 ? 60 : 0));
++        segmentedBlock("Top speed of the screen (times a second)", HZ_LABELS, cap == 96 ? 1 : cap == 60 ? 2 : 0, i -> askHz(i == 1 ? 96 : i == 2 ? 60 : 0));
+         divider();
+         choiceRow("Top speed while power saving is on", HZ_AUTO, hzIdx(gl("sbmods_hz_psm", 0)), i -> putGl("sbmods_hz_psm", String.valueOf(hzVal(i))));
+         divider();
+@@ -1578,6 +1903,20 @@ public final class SettingsActivity extends Activity {
+     private static int hzIdx(int v) { return v == 96 ? 1 : v == 60 ? 2 : 0; }
+     private static int hzVal(int i) { return i == 1 ? 96 : i == 2 ? 60 : 0; }
+ 
++    /** A speed above an automatic cap that is in force would not apply: ask, and on Yes switch that rule off too. */
++    private void askHz(int cap) {
++        final dev.gitesh.sbmods.HzRules.Block b = dev.gitesh.sbmods.HzRules.check(this, cap);
++        if (b == null) { setHz(cap); return; }
++        final int want = cap > 0 ? cap : 120;
++        new Ui.Dlg(this, pal).title("Change to " + want + "?").message(b.question(want))
++                .button(0, "Keep " + b.cap, this::refresh)
++                .button(2, "Yes, " + want, () -> {
++                    if (b.psm && b.low) putGl("sbmods_hz_psm", "0", "sbmods_hz_low", "0");
++                    else putGl(b.psm ? "sbmods_hz_psm" : "sbmods_hz_low", "0");
++                    setHz(cap);
++                }).show();
++    }
++
+     private void setHz(int cap) {
+         new Thread(() -> {
+             boolean ok = dev.gitesh.sbmods.JobReceiver.run(this, "hzmax:" + cap);
+@@ -2341,6 +2680,7 @@ public final class SettingsActivity extends Activity {
+     private void group(String key, String title, String summary, boolean openByDefault) {
+         groupOpen = true;
+         cardTitle = title;
++        advNow = null;
+         LinearLayout c = new LinearLayout(this);
+         c.setOrientation(LinearLayout.VERTICAL);
+         c.setBackground(Ui.card(this, pal));
+@@ -2416,7 +2756,8 @@ public final class SettingsActivity extends Activity {
+     private boolean advanced(String key) { return advanced(key, "Advanced"); }
+ 
+     private boolean advanced(String key, String label) {
+-        final boolean open = prefs.getBoolean("adv_" + key, false);
++        final boolean open = index != null || prefs.getBoolean("adv_" + key, false);
++        if (index != null) advNow = key;
+         if (cur.getChildCount() > 0) divider();
+         LinearLayout r = rowShell(v -> { prefs.edit().putBoolean("adv_" + key, !open).apply(); refresh(); });
+         r.addView(labelBlock("sys", label, null, cText, dp(28)), new LinearLayout.LayoutParams(0, -2, 1));
+@@ -2612,10 +2953,12 @@ public final class SettingsActivity extends Activity {
+     private void switchRow(String title, String sub, boolean value, BoolSetter s) {
+         Ui.Switch sw = new Ui.Switch(this, pal);
+         LinearLayout r = rowShell(v -> sw.toggle());
++        final String key = rowKey(title);
++        reg(title, sub, r, true);
+         r.addView(labelBlock(autoIcon(title), title, sub, cText, dp(56)), new LinearLayout.LayoutParams(0, -2, 1));
+         sw.setChecked(value);
+         sw.setContentDescription(title);
+-        sw.setOnChange(v -> s.set(v));
++        sw.setOnChange(v -> { touch(key); s.set(v); });
+         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(dp(56), dp(Ui.TAP));
+         sp.setMarginEnd(dp(-4));
+         r.addView(sw, sp);
+@@ -2623,9 +2966,11 @@ public final class SettingsActivity extends Activity {
+ 
+     private void choiceRow(String title, String[] labels, int current, IntSetter s) {
+         final int sel = current < 0 || current >= labels.length ? 0 : current;
++        final String key = rowKey(title);
+         LinearLayout r = rowShell(v -> Ui.picker(this, pal, title, labels, sel, which -> {
+-            if (which != sel) s.set(which);
++            if (which != sel) { touch(key); s.set(which); }
+         }).show());
++        reg(title, null, r, true);
+         r.addView(labelBlock(autoIcon(title), title, null, cText, dp(130)), new LinearLayout.LayoutParams(0, -2, 1));
+         TextView value = Ui.text(this, labels[sel], Ui.T_SECTION, pal.accInk, 600);
+         value.setGravity(Gravity.END);
+@@ -2657,7 +3002,9 @@ public final class SettingsActivity extends Activity {
+ 
+     private void segmentedBlock(String title, String[] labels, int selected, IntSetter s) {
+         LinearLayout box = block(title);
+-        box.addView(segmented(labels, Math.max(0, selected), s));
++        final String key = rowKey(title);
++        reg(title, null, box, true);
++        box.addView(segmented(labels, Math.max(0, selected), v -> { touch(key); s.set(v); }));
+     }
+ 
+     /** Segmented control directly under the previous row (no title). */
+@@ -2670,6 +3017,7 @@ public final class SettingsActivity extends Activity {
+ 
+     private void actionRow(String title, String sub, int color, View.OnClickListener l) {
+         LinearLayout r = rowShell(l);
++        reg(title, sub, r, false);
+         r.addView(labelBlock(autoIcon(title), title, sub, color == cAccent ? pal.accInk : color, 0), new LinearLayout.LayoutParams(0, -2, 1));
+     }
+ 
+@@ -2698,6 +3046,8 @@ public final class SettingsActivity extends Activity {
+     /** Slider with its value on the right and a "Reset" button whenever it differs from the starting value. */
+     private void slider(String t, int min, int max, int current, Label label, IntSetter s, int def) {
+         LinearLayout box = new LinearLayout(this);
++        final String key = rowKey(t);
++        reg(t, null, box, true);
+         box.setOrientation(LinearLayout.VERTICAL);
+         box.setPadding(0, dp(Ui.S2), 0, dp(2));
+         LinearLayout top = new LinearLayout(this);
+@@ -2734,7 +3084,7 @@ public final class SettingsActivity extends Activity {
+             @Override public void onProgressChanged(SeekBar b, int p, boolean user) {
+                 val.setText(label.of(p + min));
+                 reset.setVisibility(p + min == def ? View.INVISIBLE : View.VISIBLE);
+-                if (user) { s.set(p + min); updatePreview(); }
++                if (user) { touch(key); s.set(p + min); updatePreview(); }
+             }
+             @Override public void onStartTrackingTouch(SeekBar b) {}
+             @Override public void onStopTrackingTouch(SeekBar b) { apply(); refresh(); }

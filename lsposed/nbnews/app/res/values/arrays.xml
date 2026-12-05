@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="xposed_scope">
+        <item>com.samsung.android.smartsuggestions</item>
+        <item>com.samsung.android.wallpaper.live</item>
+        <!-- System Framework: Now Brief PCC allow; AI notification summary + Now Nudge off -->
+        <item>android</item>
+    </string-array>
+</resources>
