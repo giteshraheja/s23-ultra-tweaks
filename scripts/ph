@@ -1,0 +1,62 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# ph: phone shortcuts for Termux (root). Run "ph" for the list.
+set -u
+SBM=/sdcard/StatusBarMods
+CLAUDE=com.anthropic.claude/.mainactivity.AppOnlyMainActivity
+TERMUX=com.termux/.app.TermuxActivity
+LAUNCHER=com.sec.android.app.launcher
+
+r() { su -c "$*"; }
+
+top_app() { r 'dumpsys activity activities 2>/dev/null' | grep -m1 topResumedActivity | sed 's/.* u0 \([^ ]*\).*/\1/'; }
+
+toast() {   # countdown toast drawn by SystemUI (StatusBar Mods receiver)
+  r "am broadcast -a dev.gitesh.sbmods.TOAST -p com.android.systemui --es t '${1:-Claude: working}' --ei count ${2:-3}" >/dev/null
+  sleep "$(( ${2:-3} ))".5
+}
+
+restart_ui() {   # SystemUI + launcher; pidof, never pkill -f (it matches this script's own command line)
+  r "kill \$(pidof com.android.systemui); am force-stop $LAUNCHER"
+  sleep 8
+  r "pidof com.android.systemui >/dev/null" && echo "SystemUI back" || echo "SystemUI NOT running"
+}
+
+sbm_log() { r "logcat -d -s SBMods:*" | grep -v '^-' | tail -n "${1:-25}"; r "logcat -d" | grep -A3 'FATAL EXCEPTION' | head -8; }
+
+case "${1:-}" in
+  on)
+    r 'setprop service.adb.tcp.port 5555; stop adbd; start adbd'; sleep 1
+    adb connect localhost:5555 >/dev/null; adb devices | tail -n +2 ;;
+  off)
+    adb disconnect localhost:5555 >/dev/null 2>&1; adb kill-server 2>/dev/null
+    r 'setprop service.adb.tcp.port -1; stop adbd; start adbd'; echo "adb tcp off" ;;
+  top)    top_app ;;
+  screen) r 'dumpsys power 2>/dev/null' | grep -m1 -o 'mWakefulness=[A-Za-z]*' ;;
+  toast)  shift; toast "${1:-Claude: working}" "${2:-3}" ;;
+  back)   [ "${2:-}" = termux ] && r "am start -n $TERMUX" >/dev/null || r "am start -n $CLAUDE" >/dev/null; top_app ;;
+  shot)   f=${2:-$HOME/shot.png}; r 'screencap -p' > "$f" && echo "$f" ;;
+  ui)     restart_ui ;;
+  log)    sbm_log "${2:-25}" ;;
+  sbm)    # build + install + restart + log, refuses a downgrade
+    cd "$SBM" || exit 1
+    want=$(sed -n 's/.*android:versionCode="\([0-9]*\)".*/\1/p' app/AndroidManifest.xml)
+    have=$(r 'dumpsys package dev.gitesh.sbmods' | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1)
+    echo "source vc $want, installed vc ${have:-none}, branch $(git branch --show-current)"
+    [ -n "$have" ] && [ "$want" -lt "$have" ] && { echo "refusing: would downgrade"; exit 1; }
+    bash build.sh 2>&1 | tail -1 || exit 1
+    a=out/StatusBarMods.apk
+    cat "$a" | r "pm install -r -S $(stat -c %s "$a")" || exit 1
+    case "$(top_app)" in com.termux*|com.anthropic.claude*) ;; *) echo "user is in $(top_app): not restarting UI (run: ph ui)"; exit 0;; esac
+    restart_ui; sleep 4; sbm_log 12 ;;
+  *) cat <<'EOF'
+ph on | off          adb over TCP on / off (off saves battery)
+ph top | screen      foreground app / screen state
+ph toast "msg" [n]   countdown toast before touching the screen
+ph back [termux]     return to the Claude app (or Termux)
+ph shot [file]       screenshot (default ~/shot.png)
+ph ui                restart SystemUI + launcher
+ph log [n]           StatusBar Mods log (last n lines) + crashes
+ph sbm               StatusBar Mods: build, install (no downgrade), restart UI if you are in Termux/Claude, log
+EOF
+  ;;
+esac

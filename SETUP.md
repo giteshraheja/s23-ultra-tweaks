@@ -17,6 +17,7 @@ git clone https://github.com/giteshraheja/s23-ultra-tweaks && cd s23-ultra-tweak
 git remote add upstream https://github.com/dtechterminal/s23-ultra-tweaks
 git worktree add ../my-phone my-phone
 cd .. && for m in nbnews airdrop-debug mosey-fix; do ln -s ~/work/my-phone/lsposed/$m ~/work/$m; done
+mkdir -p ~/.local/bin && ln -sf ~/work/my-phone/scripts/ph ~/.local/bin/ph   # phone shortcuts: run "ph" for the list
 git clone https://github.com/giteshraheja/Goodies-Mod-Lsposed /sdcard/StatusBarMods
 ```
 ADB to itself (for the android-control skill): `su -c "setprop service.adb.tcp.port 5555; stop adbd; start adbd"`,
