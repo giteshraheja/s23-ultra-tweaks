@@ -16,7 +16,7 @@ mkdir -p ~/work && cd ~/work
 git clone https://github.com/giteshraheja/s23-ultra-tweaks && cd s23-ultra-tweaks
 git remote add upstream https://github.com/dtechterminal/s23-ultra-tweaks
 git worktree add ../my-phone my-phone
-cd .. && for m in nbnews airdrop-debug mosey-fix wxaod; do ln -s ~/work/my-phone/lsposed/$m ~/work/$m; done
+cd .. && for m in nbnews airdrop-debug mosey-fix; do ln -s ~/work/my-phone/lsposed/$m ~/work/$m; done
 git clone https://github.com/giteshraheja/Goodies-Mod-Lsposed /sdcard/StatusBarMods
 ```
 ADB to itself (for the android-control skill): `su -c "setprop service.adb.tcp.port 5555; stop adbd; start adbd"`,
@@ -31,7 +31,6 @@ Each module needs `sdk/android.jar` (Android 35 platform jar, gitignored; the sa
 | nbnews | dev.gitesh.nbnews | enabled | smartsuggestions, wallpaper.live, system | Now Brief 7.4 News card (no global AI_VERSION 20271: it crashed the phone), weather effect on AOD, PCC allow, AI notification summary off |
 | airdrop-debug | dev.gitesh.adbg | **disabled** | gms, mosey, sharelive | log-only AirDrop debug; enable only while debugging |
 | mosey-fix | dev.gitesh.moseyfix | **disabled** | mosey | old Mosey workaround |
-| wxaod | dev.gitesh.wxaod | not installed | - | merged into nbnews (kept for history) |
 
 `bash ~/work/nbnews/build.sh` -> `out/NowBriefNews.apk`, then `su -c pm install -r <apk>`.
 Signing keys live in `~/.<module>-keys` (and `~/.sbmods-keys`), never in git. A new key means uninstalling the
