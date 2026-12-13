@@ -17,6 +17,14 @@ want "Wi-Fi scanning for location (wifi_scan_always_enabled)" "$(settings get gl
 want "Now Nudge (now_nudge_setting)" "$(settings get global now_nudge_setting)" 0 settings put global now_nudge_setting 0
 # ADB over TCP holds a Wi-Fi multicast lock 24/7 (~half of idle wakes). android-control turns it on per task.
 want "ADB TCP port" "$(getprop service.adb.tcp.port)" "-1" sh -c 'setprop service.adb.tcp.port -1; stop adbd; start adbd'
+# Dual-stack Wi-Fi: let the Wi-Fi chip skip up to 9 beacons with the screen off (Android default 2). Read at Wi-Fi start.
+want "Wi-Fi DTIM cap, dual-stack" "$(device_config get connectivity ipclient_dual_stack_max_dtim_multiplier)" 9 \
+  device_config put connectivity ipclient_dual_stack_max_dtim_multiplier 9
+# Samsung telemetry: nightly jobs, nothing the owner uses
+for p in com.sec.android.diagmonagent com.samsung.android.dqagent com.samsung.android.knox.analytics.uploader; do
+  want "$p disabled" "$(pm list packages -d | grep -qx "package:$p" && echo y || echo n)" y pm disable-user --user 0 $p
+done
+say info "by hand: Galaxy Store in Battery > Background usage limits > Deep sleeping apps; Play Store > Settings > Network > Auto-update apps: Don't"
 
 # --- S23 Ultra Tweaks (Magisk/KSU module s23_ultra_tweaks) ---
 V=/data/adb/s23tweaks
@@ -41,6 +49,7 @@ if [ -x $C ]; then
   lsp dev.gitesh.sbmods enable com.android.systemui/0 com.sec.android.app.launcher/0 system/0
   lsp dev.gitesh.nbnews enable com.samsung.android.smartsuggestions/0 com.samsung.android.wallpaper.live/0 system/0
   lsp io.github.lsposed.disableflagsecure enable com.android.systemui/0 system/0
+  lsp dev.gitesh.quietwake enable system/0
   # debug-only: keep installed but DISABLED (zero battery). Enable only while chasing AirDrop trouble.
   lsp dev.gitesh.adbg disable com.google.android.gms/0 com.google.android.mosey/0 com.samsung.android.app.sharelive/0
   lsp dev.gitesh.moseyfix disable com.google.android.mosey/0
