@@ -50,6 +50,7 @@ if [ -x $C ]; then
   lsp dev.gitesh.nbnews enable com.samsung.android.smartsuggestions/0 com.samsung.android.wallpaper.live/0 system/0
   lsp io.github.lsposed.disableflagsecure enable com.android.systemui/0 system/0
   lsp dev.gitesh.quietwake enable system/0
+  lsp dev.gitesh.qsloc enable com.samsung.android.app.sharelive/0
   # debug-only: keep installed but DISABLED (zero battery). Enable only while chasing AirDrop trouble.
   lsp dev.gitesh.adbg disable com.google.android.gms/0 com.google.android.mosey/0 com.samsung.android.app.sharelive/0
   lsp dev.gitesh.moseyfix disable com.google.android.mosey/0
