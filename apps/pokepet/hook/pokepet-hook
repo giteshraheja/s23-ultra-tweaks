@@ -1,0 +1,80 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Claude Code hook -> PokéPet. Usage: pokepet-hook stop|notify|prompt|ask   (reads hook JSON on stdin)
+#                                     pokepet-hook install|uninstall     (edits ~/.claude/settings.json)
+#                                     pokepet-hook test [text]
+CMP=dev.gitesh.pokepet/.EventReceiver
+SETTINGS=${CLAUDE_SETTINGS:-$HOME/.claude/settings.json}
+SELF=$(readlink -f "$0")
+
+send() { # state text title [ask-id]
+  local b64 title ask=""
+  b64=$(printf '%s' "$2" | head -c 900 | base64 -w0)
+  title=$(printf '%s' "$3" | tr -cd 'A-Za-z0-9._-' | head -c 40)
+  [ -n "$4" ] && ask="--es ask $4"
+  (
+    su -c "am broadcast -n $CMP -a dev.gitesh.pokepet.EVENT --es state $1 --es src cc --es b64 '$b64' --es title '${title:-cc}' $ask" \
+      || am broadcast -n "$CMP" -a dev.gitesh.pokepet.EVENT --es state "$1" --es src cc --es b64 "$b64" --es title "${title:-cc}" $ask
+  ) </dev/null >/dev/null 2>&1 &
+}
+
+# Root shell snippet: true when the screen is on and Termux or the Claude app is in front (user can answer there).
+LOOKING='dumpsys power | grep -q "mWakefulness=Awake" && dumpsys activity activities | grep -m1 "ResumedActivity" | grep -qE "com.termux/|com.anthropic.claude/"'
+ASK_WAIT=${POKEPET_ASK_WAIT:-590}
+
+last_text() { # transcript fallback when the hook input has no last_assistant_message
+  [ -f "$1" ] || return
+  tail -n 80 "$1" | jq -rs '[.[] | select(.type=="assistant") | .message.content[]? | select(.type=="text") | .text] | last // empty' 2>/dev/null
+}
+
+case "$1" in
+  stop)
+    in=$(cat)
+    [ "$(jq -r '.stop_hook_active // false' <<<"$in")" = true ] && exit 0
+    txt=$(jq -r '.last_assistant_message // empty' <<<"$in")
+    [ -z "$txt" ] && txt=$(last_text "$(jq -r '.transcript_path // empty' <<<"$in")")
+    send done "$txt" "$(basename "$(jq -r '.cwd // empty' <<<"$in")")" ;;
+  notify)
+    in=$(cat)
+    typ=$(jq -r '.notification_type // empty' <<<"$in")
+    [ "$typ" = idle_prompt ] && exit 0   # the Stop hook already reacted
+    send input "$(jq -r '.message // "Claude needs you"' <<<"$in")" "$(basename "$(jq -r '.cwd // empty' <<<"$in")")" ;;
+  ask) # PermissionRequest: Yes/No on the phone while you are away from the terminal
+    in=$(cat)
+    su -c "$LOOKING" 2>/dev/null && exit 0          # you are looking: normal dialog
+    command -v su >/dev/null || exit 0
+    tool=$(jq -r '.tool_name // "a tool"' <<<"$in")
+    detail=$(jq -r '.tool_input | (.command // .file_path // .url // .pattern // .description // (tostring)) | tostring' <<<"$in" 2>/dev/null | tr '\n' ' ' | head -c 300)
+    id="cc$(date +%s)$RANDOM"
+    send input "$tool: $detail" "$(basename "$(jq -r '.cwd // empty' <<<"$in")")" "$id"
+    F=/data/data/dev.gitesh.pokepet/files/ans/$id
+    ans=$(su -c "i=0; while [ \$i -lt $ASK_WAIT ]; do
+        if [ -f $F ]; then cat $F; rm -f $F; exit 0; fi
+        if [ \$((i % 2)) = 1 ] && { $LOOKING; }; then echo looking; exit 0; fi
+        sleep 1; i=\$((i+1)); done; echo timeout" 2>/dev/null)
+    case "$ans" in
+      allow) printf '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}\n' ;;
+      deny)  printf '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied from the phone (PokePet)."}}}\n' ;;
+      *)     send cancel "" "" "$id" ;;          # terminal / looking / timeout: normal dialog
+    esac ;;
+  prompt)
+    cat >/dev/null
+    send working "" "" ;;
+  test)
+    send done "${2:-Pika! This is a test reply from Claude Code.}" test ;;
+  install|uninstall)
+    [ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
+    cp "$SETTINGS" "$SETTINGS.pokepet.bak"
+    tmp=$(mktemp)
+    jq --arg h "$SELF" --arg mode "$1" '
+      def strip: map(.hooks |= map(select((.command // "") | contains("pokepet-hook") | not))) | map(select(.hooks | length > 0));
+      def add($ev; $arg): .hooks[$ev] = (((.hooks[$ev] // []) | strip) + [{"hooks": [{"type": "command", "command": ($h + " " + $arg), "timeout": 5}]}]);
+      if $mode == "install" then add("Stop"; "stop") | add("Notification"; "notify") | add("UserPromptSubmit"; "prompt") | add("PermissionRequest"; "ask")
+        | .hooks.PermissionRequest[-1].hooks[0].timeout = 600
+      elif .hooks then .hooks |= (with_entries(.value |= strip) | with_entries(select(.value | length > 0))) | (if .hooks == {} then del(.hooks) else . end)
+      else . end
+    ' "$SETTINGS" > "$tmp" && jq -e . "$tmp" >/dev/null && cat "$tmp" > "$SETTINGS"
+    rm -f "$tmp"
+    jq '.hooks' "$SETTINGS" ;;
+  *) echo "usage: pokepet-hook stop|notify|prompt|ask|test|install|uninstall" >&2; exit 2 ;;
+esac
+exit 0

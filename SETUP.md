@@ -58,6 +58,9 @@ Not automated (ask the user): keep Orient Electric app unrestricted (needs its n
 restriction, Find My Device network, LTE when away were offered, not applied.
 
 ## 6. Claude Code
+- PokéPet (floating Pokémon that reacts to Claude replies): `bash apps/pokepet/build.sh`, install `apps/pokepet/out/PokePet.apk`,
+  open it > Setup > "Grant all (root)", then `ln -s ~/work/my-phone/apps/pokepet/hook/pokepet-hook $PREFIX/bin/ && pokepet-hook install`.
+  Details: [apps/pokepet/README.md](apps/pokepet/README.md).
 - `~/.claude/CLAUDE.md`: the Craft pointer (Craft doc "Claude" holds all instructions/state) + the phone-control section.
 - `cp claude/android-control.SKILL.md ~/.claude/skills/android-control/SKILL.md`.
 - StatusBar Mods: build in /sdcard/StatusBarMods (`bash build.sh`), install, restart SystemUI + launcher.

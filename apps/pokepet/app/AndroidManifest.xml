@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.gitesh.pokepet" android:versionCode="2" android:versionName="1.1.0">
+    <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <queries>
+        <package android:name="com.termux" />
+        <package android:name="com.anthropic.claude" />
+        <package android:name="com.anthropic.aibo" />
+    </queries>
+    <application android:label="PokéPet" android:icon="@drawable/ic_launcher"
+        android:theme="@android:style/Theme.DeviceDefault.DayNight" android:allowBackup="false">
+        <activity android:name=".SettingsActivity" android:exported="true"
+            android:launchMode="singleTask" android:configChanges="orientation|screenSize|screenLayout|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service android:name=".PetService" android:exported="true" android:label="PokéPet"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+        <activity android:name=".BringBack" android:exported="true" android:label="Call pet"
+            android:icon="@drawable/ic_call" android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:taskAffinity="dev.gitesh.pokepet.call" android:excludeFromRecents="true" android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service android:name=".PetTile" android:exported="true" android:label="PokéPet"
+            android:icon="@drawable/ic_ball" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <receiver android:name=".Answer" android:exported="false" />
+        <receiver android:name=".EventReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="dev.gitesh.pokepet.EVENT" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
