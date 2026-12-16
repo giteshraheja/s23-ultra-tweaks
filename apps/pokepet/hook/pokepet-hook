@@ -36,8 +36,12 @@ case "$1" in
   notify)
     in=$(cat)
     typ=$(jq -r '.notification_type // empty' <<<"$in")
-    [ "$typ" = idle_prompt ] && exit 0   # the Stop hook already reacted
-    send input "$(jq -r '.message // "Claude needs you"' <<<"$in")" "$(basename "$(jq -r '.cwd // empty' <<<"$in")")" ;;
+    case "$typ" in
+      idle_prompt) exit 0 ;;                                   # the Stop hook already reacted
+      permission_prompt|elicitation*|"") st=input ;;           # Claude waits for you
+      *) st=done ;;                                            # e.g. a push message from Claude
+    esac
+    send "$st" "$(jq -r '.message // "Claude needs you"' <<<"$in")" "$(basename "$(jq -r '.cwd // empty' <<<"$in")")" ;;
   ask) # PermissionRequest: Yes/No on the phone while you are away from the terminal
     in=$(cat)
     su -c "$LOOKING" 2>/dev/null && exit 0          # you are looking: normal dialog
