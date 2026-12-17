@@ -20,7 +20,7 @@ want "ADB TCP port" "$(getprop service.adb.tcp.port)" "-1" sh -c 'setprop servic
 # Dual-stack Wi-Fi: let the Wi-Fi chip skip up to 9 beacons with the screen off (Android default 2). Read at Wi-Fi start.
 want "Wi-Fi DTIM cap, dual-stack" "$(device_config get connectivity ipclient_dual_stack_max_dtim_multiplier)" 9 \
   device_config put connectivity ipclient_dual_stack_max_dtim_multiplier 9
-# Developer options > "Live notifications for all apps": lets PokePet (apps/pokepet) show reply text as a status bar chip.
+# Developer options > "Live notifications for all apps": lets Glance's Claude pet show reply text as a status bar chip.
 want "Live notifications for all apps (enable_notification_nowbar_test)" "$(settings get secure enable_notification_nowbar_test)" 1 \
   settings put secure enable_notification_nowbar_test 1
 # Samsung telemetry: nightly jobs, nothing the owner uses

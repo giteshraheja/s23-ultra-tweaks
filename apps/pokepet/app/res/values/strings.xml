@@ -1,6 +1,0 @@
-<resources>
-    <string name="app">PokéPet</string>
-    <string name="call">Call pet</string>
-    <string name="call_long">Bring the pet back</string>
-    <string name="widget_desc">Claude sessions: working, done, waiting; plan usage</string>
-</resources>
