@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="dev.gitesh.pokepet" android:versionCode="10" android:versionName="1.6.0">
+    package="dev.gitesh.pokepet" android:versionCode="11" android:versionName="1.7.0">
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <queries>
         <package android:name="com.termux" />
         <package android:name="com.anthropic.claude" />
@@ -41,6 +46,14 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" android:taskAffinity="dev.gitesh.pokepet.reply"
             android:excludeFromRecents="true" android:launchMode="singleTask" android:windowSoftInputMode="stateHidden" />
         <receiver android:name=".Answer" android:exported="false" />
+        <service android:name=".ListenService" android:exported="false" android:foregroundServiceType="microphone" />
+        <activity android:name=".LastReply" android:exported="true" android:label="Last Claude reply"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" android:taskAffinity="dev.gitesh.pokepet.last"
+            android:excludeFromRecents="true" android:noHistory="true" />
+        <receiver android:name=".BoardWidget" android:exported="false" android:label="Claude sessions">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/board_info" />
+        </receiver>
         <receiver android:name=".Replies" android:exported="false" />
         <receiver android:name=".EventReceiver" android:exported="true">
             <intent-filter>

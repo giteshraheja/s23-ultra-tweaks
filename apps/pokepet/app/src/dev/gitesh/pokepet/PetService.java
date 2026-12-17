@@ -28,6 +28,22 @@ public class PetService extends NotificationListenerService implements SharedPre
     private final Map<String, Long> workStart = new HashMap<>();
     private final Map<String, Long> lastLoud = new HashMap<>();
     private final Map<String, Ev> workEv = new HashMap<>();
+    private final Map<String, String> workStep = new HashMap<>();
+    private long screenOffAt;
+    private final android.content.BroadcastReceiver screen = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context c, android.content.Intent i) {
+            String a = i.getAction();
+            if (android.content.Intent.ACTION_SCREEN_OFF.equals(a)) screenOffAt = System.currentTimeMillis();
+            else if (android.content.Intent.ACTION_USER_PRESENT.equals(a) || android.content.Intent.ACTION_SCREEN_ON.equals(a)) {
+                boolean away = screenOffAt > 0 && System.currentTimeMillis() - screenOffAt > 10 * 60_000L;
+                if (android.content.Intent.ACTION_USER_PRESENT.equals(a) || !((android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE)).isKeyguardLocked()) {
+                    screenOffAt = 0;
+                    if (away && ov != null && !ov.unread.isEmpty()) ov.awaySummary();   // one summary instead of missed animations
+                }
+            }
+        }
+    };
+    private boolean screenRegistered;
 
     @Override public void onListenerConnected() {
         inst = this;
@@ -38,6 +54,14 @@ public class PetService extends NotificationListenerService implements SharedPre
         Ev e = pending; pending = null;
         if (e != null) handle(e);
         if (pendingBring) { pendingBring = false; bringBack(); }
+        if (!screenRegistered) {
+            android.content.IntentFilter f = new android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF);
+            f.addAction(android.content.Intent.ACTION_SCREEN_ON);
+            f.addAction(android.content.Intent.ACTION_USER_PRESENT);
+            registerReceiver(screen, f);
+            screenRegistered = true;
+        }
+        BoardWidget.update(this);
     }
 
     @Override public void onListenerDisconnected() {
@@ -47,6 +71,7 @@ public class PetService extends NotificationListenerService implements SharedPre
     @Override public void onDestroy() {
         if (ov != null) ov.detach();
         if (p != null) p.unregisterOnSharedPreferenceChangeListener(this);
+        if (screenRegistered) { try { unregisterReceiver(screen); } catch (Throwable ignored) {} screenRegistered = false; }
         if (inst == this) inst = null;
         super.onDestroy();
     }
@@ -91,17 +116,22 @@ public class PetService extends NotificationListenerService implements SharedPre
             long start = System.currentTimeMillis();
             workStart.put(e.sid, start);
             workEv.put(e.sid, e);
+            workStep.remove(e.sid);
             Chip.working(this, e, start, null);
             if (ov != null) ov.working(e, true);
+            BoardWidget.update(this);
             return;
         }
         workEv.remove(e.sid);
+        workStep.remove(e.sid);
         Long started = workStart.remove(e.sid);
         if (started != null) { Chip.stopWorking(this, e.sid); e.durMs = System.currentTimeMillis() - started; }
         if ("cc".equals(e.src)) lastCc = System.currentTimeMillis();
         Store.save(this, e);
         Usage.bump(this, e);
-        boolean night = Prefs.quietNow(this);
+        boolean screenOff = !((android.os.PowerManager) getSystemService(POWER_SERVICE)).isInteractive();
+        boolean meeting = Attention.inMeeting(this);
+        boolean night = Prefs.quietNow(this) || screenOff || (meeting && !e.hasChoice());   // badge only; summary on unlock
         boolean quiet = e.ask == null && p.getBoolean(Prefs.QUIET, true) && looking(e);
         int dex = p.getInt(Prefs.DEX, 25);
         long now = System.currentTimeMillis();
@@ -112,10 +142,15 @@ public class PetService extends NotificationListenerService implements SharedPre
             && e.durMs > 0 && e.durMs < p.getInt(Prefs.LONG_SEC, 60) * 1000L;
         if (!quiet && !gentle && !night && !small) lastLoud.put(e.sid, now);
         if (ov != null) ov.react(e, quiet, night || small, gentle);
+        int who = Team.dexFor(this, e);
         if (!quiet && !small) {
-            Chip.post(this, e, Pets.load(this, dex, p.getBoolean(Prefs.SHINY, false)));
-            if (!night && !gentle && !e.failed()) Cry.play(this, dex);
+            Chip.post(this, e, Pets.load(this, who, who == dex && p.getBoolean(Prefs.SHINY, false)));
+            if (!night && !gentle && !e.failed() && !meeting) Cry.play(this, who);
         }
+        boolean loud = !quiet && !small && !gentle && !Prefs.quietNow(this);
+        if (loud && !meeting && Voice.on(this)) Voice.announce(this, e);
+        if (!quiet && e.needsYou()) Attention.watch(this, e);
+        BoardWidget.update(this);
         if (Ev.DONE.equals(e.state)) gainXp(dex);
     }
 
@@ -165,7 +200,27 @@ public class PetService extends NotificationListenerService implements SharedPre
         Long start = workStart.get(sid);
         Ev w = workEv.get(sid);
         if (start == null || w == null || text == null) return;
+        workStep.put(sid, text);
         Chip.working(this, w, start, text);
+        BoardWidget.update(this);
+    }
+
+    /** For the widget: {event, start ms, current step}. */
+    java.util.List<Object[]> workingNow() {
+        java.util.List<Object[]> out = new java.util.ArrayList<>();
+        for (Map.Entry<String, Long> en : workStart.entrySet()) {
+            Ev w = workEv.get(en.getKey());
+            if (w != null) out.add(new Object[]{w, en.getValue(), workStep.get(en.getKey())});
+        }
+        return out;
+    }
+
+    boolean stillWaiting(Ev e) { return ov != null && ov.unread.containsValue(e); }
+
+    /** Attention level 3/4: pet steps forward and the pop-up comes back. */
+    void nudge(Ev e) {
+        if (ov != null) ov.nudge(e);
+        Chip.post(this, e, Pets.load(this, Team.dexFor(this, e), false), true);
     }
 
     /** Context window nearly full (once per session). */

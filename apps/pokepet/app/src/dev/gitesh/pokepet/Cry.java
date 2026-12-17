@@ -32,5 +32,22 @@ final class Cry {
         } catch (Throwable ignored) {}
     }
 
+    /** Level 4 of the attention ladder: the cry on the alarm stream, so it is heard on vibrate (never called in DND). */
+    static void insist(Context c, int dex) {
+        try {
+            MediaPlayer mp = new MediaPlayer();
+            mp.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+            File f = Pets.cryFile(c, dex);
+            if (f.length() > 0) mp.setDataSource(f.getPath());
+            else try (AssetFileDescriptor a = c.getAssets().openFd("cries/" + dex + ".ogg")) { mp.setDataSource(a.getFileDescriptor(), a.getStartOffset(), a.getLength()); }
+            mp.setVolume(0.7f, 0.7f);
+            mp.setOnCompletionListener(MediaPlayer::release);
+            mp.setOnErrorListener((m, w, x) -> { m.release(); return true; });
+            mp.setOnPreparedListener(MediaPlayer::start);
+            mp.prepareAsync();
+        } catch (Throwable ignored) {}
+    }
+
     private Cry() {}
 }

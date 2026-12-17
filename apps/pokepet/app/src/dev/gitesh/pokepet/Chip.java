@@ -59,7 +59,10 @@ final class Chip {
         try { Notification.Builder.class.getMethod("setRequestPromotedOngoing", boolean.class).invoke(b, true); } catch (Throwable ignored) {}
     }
 
-    static void post(Context c, Ev ev, Drawable sprite) {
+    static void post(Context c, Ev ev, Drawable sprite) { post(c, ev, sprite, false); }
+
+    /** realert = pop up again (attention ladder). */
+    static void post(Context c, Ev ev, Drawable sprite, boolean realert) {
         SharedPreferences p = Prefs.get(c);
         boolean choice = ev.hasChoice();
         if (!choice && (!p.getBoolean(Prefs.CHIP, true) || Prefs.quietNow(c))) return;
@@ -75,7 +78,7 @@ final class Chip {
             .setContentText(body)
             .setStyle(new Notification.BigTextStyle().bigText(body))
             .setOngoing(true)
-            .setOnlyAlertOnce(true)
+            .setOnlyAlertOnce(!realert)
             .setShowWhen(true)
             .setTimeoutAfter(choice ? 10 * 60_000L : sec * 1000L)
             .setCategory(Notification.CATEGORY_STATUS)

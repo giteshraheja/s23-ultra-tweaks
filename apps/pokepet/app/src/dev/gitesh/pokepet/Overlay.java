@@ -21,8 +21,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
@@ -225,6 +223,7 @@ final class Overlay {
         if (dr == null) dr = Pets.load(ctx, 25, false);
         sprite = dr;
         img.setImageDrawable(dr);
+        shownDex = dex;
         setFaint(fainted);
         describe();
     }
@@ -433,14 +432,6 @@ final class Overlay {
         boltOn = false;
     }
 
-    private void buzz(boolean ask) {
-        if (!p.getBoolean(Prefs.HAPTIC, true)) return;
-        try {
-            Vibrator v = ctx.getSystemService(Vibrator.class);
-            v.vibrate(ask ? VibrationEffect.createWaveform(new long[]{0, 30, 70, 30}, -1) : VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK));
-        } catch (Throwable ignored) {}
-    }
-
     private final Runnable tuckBack = () -> {
         if (peeking && tucked && !bubbleOn) { peeking = false; slideTo(tuckX(), null); describe(); }
     };
@@ -488,7 +479,8 @@ final class Overlay {
             int col = ev.needsYou() ? Usage.ASK : Usage.color(ctx, false);
             h.postDelayed(() -> thunder(col, ev.needsYou() ? 3 : 2), tucked ? 260 : 0);
         }
-        if (!night) buzz(ev.needsYou());
+        if (!night) Attention.buzz(ctx, Attention.kind(ev));
+        showDex(Team.dexFor(ctx, ev));
         showEvent(ev);
     }
 
@@ -527,7 +519,13 @@ final class Overlay {
 
     void markRead(Ev e) {
         if (e == null) return;
+        Attention.cancel(e);
         unread.remove(e.sid);
+        if (unread.isEmpty()) showDex(p.getInt(Prefs.DEX, 25));
+        boolean asking = false;
+        for (Ev x : unread.values()) if (x.needsYou()) asking = true;
+        if (nudged && !asking) unNudge();
+        BoardWidget.update(ctx);
         if (shown != null && shown.sid.equals(e.sid)) hideBubble();
         if (unread.isEmpty() && fainted) setFaint(false);
         refreshBadge();
@@ -621,15 +619,71 @@ final class Overlay {
         choices.setVisibility(choices.getChildCount() > 0 ? View.VISIBLE : View.GONE);
     }
 
+    // ---- session team: the Pokémon of the project that needs you steps in ----
+    private int shownDex = -1;
+
+    private void showDex(int dex) {
+        if (dex == shownDex) return;
+        int main = p.getInt(Prefs.DEX, 25);
+        Drawable dr = Pets.load(ctx, dex, dex == main && p.getBoolean(Prefs.SHINY, false));
+        if (dr == null) return;
+        shownDex = dex;
+        stopAnim.run();
+        sprite = dr;
+        img.setImageDrawable(dr);
+    }
+
+    // ---- attention ladder level 3/4: step into the middle, bigger, pulse ----
+    private boolean nudged;
+
+    void nudge(Ev ev) {
+        if (!attached) return;
+        measureScreen();
+        nudged = true;
+        peeking = tucked;
+        showDex(Team.dexFor(ctx, ev));
+        slideTo(W / 2 - S / 2, null);
+        img.animate().cancel();
+        img.setScaleX(1f); img.setScaleY(1f);
+        pulse(3);
+        play(4000);
+        thunder(Usage.ASK, 3);
+        showEvent(ev);
+    }
+
+    private void pulse(int n) {
+        if (n <= 0) { img.animate().scaleX(1.3f).scaleY(1.3f).setDuration(200); return; }
+        img.animate().scaleX(1.5f).scaleY(1.5f).setDuration(220).withEndAction(() ->
+            img.animate().scaleX(1.15f).scaleY(1.15f).setDuration(220).withEndAction(() -> pulse(n - 1)));
+    }
+
+    private void unNudge() {
+        nudged = false;
+        img.animate().cancel();
+        img.animate().scaleX(1f).scaleY(1f).setDuration(200);
+        peeking = false;
+        slideTo(tucked ? tuckX() : visX(), null);
+    }
+
+    /** Screen was off for a while: one summary of everything that came in. */
+    void awaySummary() {
+        if (!attached || unread.isEmpty()) return;
+        if (tucked) { peeking = true; slideTo(visX(), null); }
+        play(2000);
+        if (unread.size() == 1) showEvent(latest()); else showList("While you were away: " + unread.size());
+    }
+
     /** Several sessions waiting: one row each (tap = read it). */
-    private void showList() {
+    private void showList() { showList(unread.size() + " sessions waiting"); }
+
+    private void showList(String title) {
         themeBubble();
         rows.removeAllViews();
         List<Ev> all = new ArrayList<>(unread.values());
         for (int i = all.size() - 1; i >= 0 && rows.getChildCount() < 5; i--) {
             Ev e = all.get(i);
             TextView t = new TextView(ctx);
-            SpannableStringBuilder sb = new SpannableStringBuilder(e.label() + e.verb());
+            SpannableStringBuilder sb = new SpannableStringBuilder((p.getBoolean(Prefs.TEAM, true) ? Pets.name(Team.dexFor(ctx, e)) + " · " : "") + e.label() + e.verb());
             sb.setSpan(new StyleSpan(Typeface.BOLD), 0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             sb.append("\n").append(e.text.isEmpty() ? "Reply ready" : e.text);
             t.setText(sb);
@@ -643,7 +697,7 @@ final class Overlay {
             t.setOnClickListener(v -> read(e));
             rows.addView(t);
         }
-        showBubble(unread.size() + " sessions waiting", "", null, 12_000);
+        showBubble(title, "", null, 12_000);
         rows.setVisibility(View.VISIBLE);
         placeBubble();
     }

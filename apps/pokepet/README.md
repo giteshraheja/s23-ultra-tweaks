@@ -32,6 +32,14 @@ What it does
 - Plan usage per Claude account from the Claude Code status line (5-hour and weekly bars in settings, one card per account).
   The bolt colour follows the 5-hour usage (yellow < 50 %, orange < 80 %, red < 95 %, purple); warnings at 80 % and 95 %,
   and a burn-rate forecast ("at this pace full ≈14:20") with the reset countdown.
+- Attention ladder: badge → peek + bubble → pop-up + double buzz → question unanswered 2 min: the pet steps to the
+  middle, pulses, pop-up again → 10 min (opt-in): its cry even on vibrate, never in Do Not Disturb. Distinct buzzes
+  (tick done, double question, long error, triple limit). Quiet in busy calendar meetings; screen off = no animations,
+  one "while you were away" summary on unlock. Pop-up actions also show on a Galaxy Watch.
+- Session team: each Claude Code project gets its own Pokémon (first one = your pet, then Charizard, Mewtwo, …).
+- Voice on headphones: replies read aloud; questions answered by voice ("yes", "no", "always", an option number).
+- Home screen widget "Claude sessions": working (live timer, current step), waiting, plan usage + context.
+- StatusBar Mods 3.79+: gesture action "Last Claude reply" opens the newest reply (LastReply activity).
 - Quiet hours (pet naps, no bubble/sound/chip; questions still show), evolution every 100 replies (Pichu → Pikachu → Raichu,
   Cosmog → … → Solgaleo), optional Pokémon cry (ringer on only), TalkBack actions (read, open, Yes/Always/No, tuck, settings).
 

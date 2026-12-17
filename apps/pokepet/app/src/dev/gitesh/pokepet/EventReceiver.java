@@ -34,6 +34,8 @@ public class EventReceiver extends BroadcastReceiver {
         }
         if ("usage".equals(st0)) {     // status line: plan usage changed
             Accounts.update(c, acct, i.getIntExtra("h5", -1), i.getIntExtra("d7", -1), i.getLongExtra("r5", 0), i.getLongExtra("r7", 0));
+            if (i.hasExtra("ctx")) Prefs.get(c).edit().putInt("ctx_last", i.getIntExtra("ctx", -1)).apply();
+            BoardWidget.update(c);
             if (PetService.inst != null) PetService.inst.usageChanged();
             return;
         }

@@ -191,6 +191,33 @@ public class SettingsActivity extends Activity {
         TextView note = text(Chip.status(this) + ". On Samsung, if no text shows in the status bar: Developer options > Live notifications for all apps.", 12, sub, false);
         bc.addView(note);
 
+        LinearLayout lc = card("Getting your attention");
+        lc.addView(text("Quiet badge → peek + bubble → pop-up with a double buzz → after 2 min unanswered the pet steps to the middle and pulses → after 10 min (if on) its cry plays even on vibrate, never in Do Not Disturb. Buzzes: tick = done, double = question, long = error, triple = limit.", 12, sub, false));
+        lc.addView(sw("Insist after 10 minutes (cry on vibrate)", Prefs.INSIST, false, null));
+        lc.addView(sw("Stay quiet during calendar meetings (busy events)", Prefs.MEETING, true, null));
+        lc.addView(sw("Voice on headphones: read replies aloud", Prefs.VOICE, true, null));
+        lc.addView(sw("…and answer questions by voice (yes / no / the option number)", Prefs.VOICE_ANSWER, true, null));
+        lc.addView(text("Galaxy Watch: Yes / No / Reply on the pop-up show on the watch too. Screen off: no animations; one summary when you unlock.", 12, sub, false));
+
+        LinearLayout tmc = card("Session team");
+        tmc.addView(sw("One Pokémon per Claude Code project (the one that needs you steps in)", Prefs.TEAM, true, null));
+        java.util.List<String[]> team = Team.members(this);
+        if (team.isEmpty()) tmc.addView(text("Projects get their Pokémon the first time they reply.", 13, sub, false));
+        for (String[] m : team) {
+            TextView t = text(m[0] + "  →  " + Pets.name(Integer.parseInt(m[1])), 14, fg, false);
+            t.setMinHeight(dp(44));
+            t.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            t.setOnClickListener(v -> {
+                String[] names = new String[Pets.count()];
+                for (int i = 0; i < names.length; i++) names[i] = Pets.NAME[i];
+                new android.app.AlertDialog.Builder(this).setTitle(m[0]).setItems(names, (d, w) -> {
+                    Team.set(this, m[0], Pets.DEX[w]);
+                    t.setText(m[0] + "  →  " + Pets.NAME[w]);
+                }).show();
+            });
+            tmc.addView(t);
+        }
+
         LinearLayout qc = card("Quiet hours");
         qc.addView(sw("Pet naps: no bubble, sound or status bar text (Yes / No questions still show)", Prefs.QH, false, null));
         LinearLayout qr = row();
@@ -403,7 +430,9 @@ public class SettingsActivity extends Activity {
         perms.setText((ov ? "✓" : "✗") + " Draw over apps (the pet)\n"
             + (nl ? "✓" : "✗") + " Notification access (Claude app replies, keeps the pet alive)\n"
             + (pn ? "✓" : "✗") + " Notifications (status bar text)\n"
-            + (us ? "✓" : "–") + " Usage access (optional: stay quiet while Termux/Claude is open)");
+            + (us ? "✓" : "–") + " Usage access (optional: stay quiet while Termux/Claude is open)\n"
+            + (checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED ? "✓" : "–") + " Calendar (optional: quiet in meetings)\n"
+            + (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED ? "✓" : "–") + " Microphone (optional: answer by voice)");
         if (!pn) requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
     }
 
@@ -411,6 +440,7 @@ public class SettingsActivity extends Activity {
         String pkg = getPackageName();
         String cmd = "appops set " + pkg + " SYSTEM_ALERT_WINDOW allow; appops set " + pkg + " GET_USAGE_STATS allow; "
             + "pm grant " + pkg + " android.permission.POST_NOTIFICATIONS; "
+            + "pm grant " + pkg + " android.permission.READ_CALENDAR; pm grant " + pkg + " android.permission.RECORD_AUDIO; "
             + "cmd notification allow_listener " + new ComponentName(this, PetService.class).flattenToString();
         new Thread(() -> {
             int rc = -1;

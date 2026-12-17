@@ -182,10 +182,10 @@ case "$1" in
     f=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json; [[ -f $f ]] || f=$HOME/.claude.json
     [[ -s $T/pokepet-acct && ! $f -nt $T/pokepet-acct ]] || acct >/dev/null
     a=""; [[ -s $T/pokepet-acct ]] && IFS= read -r a < "$T/pokepet-acct"
-    key="$a|$h5|$d7"; old=""; [[ -f $T/pokepet-usage ]] && IFS= read -r old < "$T/pokepet-usage"
+    key="$a|$h5|$d7|$(( cx / 5 ))"; old=""; [[ -f $T/pokepet-usage ]] && IFS= read -r old < "$T/pokepet-usage"
     [[ $key == "$old" ]] && exit 0
     printf '%s' "$key" > "$T/pokepet-usage"
-    (su -c "am broadcast -n $CMP -a dev.gitesh.pokepet.EVENT --es state usage --es src cc --es acct64 '$(printf '%s' "$a" | base64 -w0)' --ei h5 $h5 --ei d7 $d7 --el r5 $r5 --el r7 $r7" </dev/null >/dev/null 2>&1 &)
+    (su -c "am broadcast -n $CMP -a dev.gitesh.pokepet.EVENT --es state usage --es src cc --es acct64 '$(printf '%s' "$a" | base64 -w0)' --ei h5 $h5 --ei d7 $d7 --el r5 $r5 --el r7 $r7 --ei ctx $cx" </dev/null >/dev/null 2>&1 &)
     exit 0 ;;
   test)
     in='{}'
