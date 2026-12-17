@@ -28,6 +28,12 @@ public class Answer extends BroadcastReceiver {
         if (ans == null || id == null || !id.matches("[A-Za-z0-9_-]{4,40}")) return;
         if (!ans.matches("allow|always|deny|terminal|pick")) return;
         if ("pick".equals(ans) && (msg == null || msg.isEmpty())) return;
+        // The hook may already have handed the question back (you opened Claude / Termux, or it timed out): say so, don't drop it silently
+        if (!"terminal".equals(ans) && PetService.inst != null && PetService.inst.overlay() != null && !PetService.inst.overlay().hasAsk(id)) {
+            c.getSystemService(NotificationManager.class).cancel(Chip.askId(id));
+            try { android.widget.Toast.makeText(c, "Already moved to Claude / Termux: answer it there", android.widget.Toast.LENGTH_LONG).show(); } catch (Throwable ignored) {}
+            return;
+        }
         try {
             File d = new File(c.getFilesDir(), "ans");
             d.mkdirs();

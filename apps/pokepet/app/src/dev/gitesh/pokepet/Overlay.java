@@ -515,6 +515,11 @@ final class Overlay {
         for (Ev e : new ArrayList<>(unread.values())) if (key.equals(e.key)) markRead(e);
     }
 
+    boolean hasAsk(String id) {
+        for (Ev e : unread.values()) if (id.equals(e.ask)) return true;
+        return false;
+    }
+
     void answered(String id) {
         for (Ev e : new ArrayList<>(unread.values())) if (id.equals(e.ask)) markRead(e);
     }

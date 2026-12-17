@@ -98,11 +98,12 @@ case "$1" in
     touch "$MARK"
     send input "$detail" "$(proj)" "$id" $extra
     F=$ANS/$id
-    ans=$(su -c "i=0; while [ \$i -lt $ASK_WAIT ]; do
+    ans=$(su -c "find /data/data/dev.gitesh.pokepet/files/ans -type f -mmin +15 -delete 2>/dev/null; i=0; while [ \$i -lt $ASK_WAIT ]; do
         if [ -f $F ]; then cat $F; rm -f $F; exit 0; fi
         if [ \$((i % 2)) = 1 ] && { $LOOKING; }; then echo looking; exit 0; fi
         sleep 1; i=\$((i+1)); done; echo timeout" 2>/dev/null)
     rm -f "$MARK"
+    printf '%s %s %s -> %s\n' "$(date +%T)" "$id" "$tool" "${ans%%$'\n'*}" >> "${TMPDIR:-/tmp}/pokepet-ask.log"
     msg=""; case "$ans" in deny*$'\n'*|pick*$'\n'*) msg=${ans#*$'\n'}; ans=${ans%%$'\n'*} ;; esac
     case "$ans" in
       pick)   jq -cn --argjson ti "$(jq -c '.tool_input' <<<"$in")" --arg q "$q" --arg a "$msg" \
