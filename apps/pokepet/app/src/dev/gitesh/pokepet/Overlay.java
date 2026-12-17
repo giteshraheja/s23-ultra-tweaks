@@ -9,6 +9,8 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.Typeface;
@@ -38,11 +40,14 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 
 /** The floating pet: drag anywhere, snaps to an edge, swipe/fling to an edge to tuck it away. Animates only while reacting. */
 final class Overlay {
     private static final int A_OPEN = 0x7f0a0001, A_TUCK = 0x7f0a0002, A_SHOW = 0x7f0a0003, A_SET = 0x7f0a0004,
-        A_YES = 0x7f0a0005, A_NO = 0x7f0a0006;
+        A_YES = 0x7f0a0005, A_NO = 0x7f0a0006, A_READ = 0x7f0a0007, A_ALWAYS = 0x7f0a0008;
     private final Context ctx;
     private final WindowManager wm;
     private final Handler h = new Handler(Looper.getMainLooper());
@@ -52,15 +57,20 @@ final class Overlay {
     private FrameLayout root;
     private ImageView img;
     private TextView badge, bubbleText;
-    private LinearLayout bubble, choices;
+    private LinearLayout bubble, choices, rows;
     private Bolt bolt;
-    private WindowManager.LayoutParams pp, bp, fp;
+    private TextView trash;
+    private WindowManager.LayoutParams pp, bp, fp, tp;
+    private boolean trashOn, overTrash;
     private Drawable sprite;
     private ValueAnimator anim;
-    private boolean attached, bubbleOn, boltOn, tucked, right, peeking;
+    private boolean attached, bubbleOn, boltOn, tucked, right, peeking, fainted;
     private float yf;
     private int S, W, H;
-    Ev unread;
+    private Ev shown;                                     // event in the bubble
+    /** Unread per session (latest event of each), oldest first. */
+    final LinkedHashMap<String, Ev> unread = new LinkedHashMap<>();
+    private final List<Ev> working = new ArrayList<>();
 
     Overlay(Context c) {
         ctx = c;
@@ -123,34 +133,100 @@ final class Overlay {
         bubbleText.setMaxLines(3);
         bubbleText.setEllipsize(TextUtils.TruncateAt.END);
         bubbleText.setMaxWidth(dp(250));
+        bubbleText.setOnClickListener(v -> { if (shown != null) read(shown); });
         bubble.addView(bubbleText);
+        rows = new LinearLayout(ctx);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        rows.setVisibility(View.GONE);
+        bubble.addView(rows);
         choices = new LinearLayout(ctx);
         choices.setOrientation(LinearLayout.HORIZONTAL);
         choices.setVisibility(View.GONE);
         bubble.addView(choices);
-        bubble.setOnClickListener(v -> openUnread());
         bp = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, 0, "PokePet bubble");
 
         bolt = new Bolt(ctx);
         bolt.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         int fs = Math.round(S * 2.4f);
         fp = params(fs, fs, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, "PokePet bolt");
+        trash = new TextView(ctx);
+        trash.setText("✕");
+        trash.setTextSize(26);
+        trash.setTextColor(Color.WHITE);
+        trash.setGravity(Gravity.CENTER);
+        trash.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        int ts = dp(64);
+        tp = params(ts, ts, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, "PokePet hide target");
         setPet(p.getInt(Prefs.DEX, 25), p.getBoolean(Prefs.SHINY, false));
+    }
+
+    // ---- drag down to hide (like chat heads) ----
+    private void showTrash() {
+        if (trashOn) return;
+        measureScreen();
+        tp.x = W / 2 - tp.width / 2;
+        tp.y = H - tp.height - dp(96);
+        overTrash = false;
+        styleTrash(false);
+        trash.setAlpha(0f);
+        try { wm.addView(trash, tp); trashOn = true; trash.animate().alpha(1f).setDuration(150); } catch (Throwable ignored) {}
+    }
+
+    private void styleTrash(boolean hot) {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(hot ? 0xF0E03131 : 0xB3000000);
+        g.setStroke(dp(2), Color.WHITE);
+        trash.setBackground(g);
+        trash.setScaleX(hot ? 1.25f : 1f);
+        trash.setScaleY(hot ? 1.25f : 1f);
+    }
+
+    /** Is the pet's centre over the hide target? */
+    private boolean nearTrash() {
+        if (!trashOn) return false;
+        float cx = pp.x + S / 2f, cy = pp.y + S / 2f;
+        float tx = tp.x + tp.width / 2f, ty = tp.y + tp.height / 2f;
+        return Math.hypot(cx - tx, cy - ty) < dp(80);
+    }
+
+    private void hideTrash() {
+        if (trashOn) try { wm.removeViewImmediate(trash); } catch (Throwable ignored) {}
+        trashOn = false;
+    }
+
+    /** Dropped on the target: hide until "Call pet" / the tile / settings bring it back. */
+    private void dismiss() {
+        hideTrash();
+        try { root.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM); } catch (Throwable ignored) {}
+        p.edit().putBoolean(Prefs.SHOW, false).apply();      // PetService detaches the windows
+        try { android.widget.Toast.makeText(ctx, Pets.name(p.getInt(Prefs.DEX, 25)) + " is hidden. Tap \"Call pet\" or the PokéPet tile to bring it back.", android.widget.Toast.LENGTH_LONG).show(); } catch (Throwable ignored) {}
     }
 
     void setPet(int dex, boolean shiny) {
         stopAnim.run();
         Drawable dr = Pets.load(ctx, dex, shiny);
+        if (dr == null) dr = Pets.load(ctx, dex, false);
         if (dr == null) dr = Pets.load(ctx, 25, false);
         sprite = dr;
         img.setImageDrawable(dr);
+        setFaint(fainted);
         describe();
+    }
+
+    private Ev latest() {
+        Ev l = null;
+        for (Ev e : unread.values()) l = e;
+        return l;
     }
 
     private void describe() {
         String n = Pets.name(p.getInt(Prefs.DEX, 25));
         String s = n + ", Claude pet" + (tucked && !peeking ? ", tucked at the edge" : "");
-        if (unread != null) s += ". " + unread.label() + (Ev.INPUT.equals(unread.state) ? " needs you: " : " replied: ") + unread.text;
+        if (fainted) s += ", fainted";
+        if (unread.size() > 1) s += ". " + unread.size() + " sessions waiting";
+        Ev l = latest();
+        if (l != null) s += ". " + l.label() + (l.needsYou() ? " needs you: " : l.failed() ? l.verb() + ": " : " replied: ") + l.text;
         root.setContentDescription(s);
     }
 
@@ -160,6 +236,7 @@ final class Overlay {
         detach();
         build();
         if (was) attach();
+        refreshBadge();
     }
 
     // ---- window placement ----
@@ -174,7 +251,7 @@ final class Overlay {
     private int yMin() { return dp(36); }
     private int yMax() { return H - S - dp(56); }
     private int yPos() { return clampY(Math.round(yMin() + yf * (yMax() - yMin()))); }
-    private int clampY(int y) { return Math.max(yMin(), Math.min(yMax(), y)); }
+    private int clampY(int y) { return Math.max(yMin(), Math.min(H - S, y)); }
 
     boolean isAttached() { return attached; }
     boolean isTucked() { return tucked; }
@@ -194,6 +271,7 @@ final class Overlay {
     void detach() {
         hideBubble();
         hideBolt();
+        hideTrash();
         if (anim != null) anim.cancel();
         stopAnim.run();
         if (attached) try { wm.removeViewImmediate(root); } catch (Throwable ignored) {}
@@ -226,10 +304,12 @@ final class Overlay {
         badge.setLayoutParams(lp);
     }
 
-    /** Resting look: tucked = faded; idle for 30 min with nothing unread = dimmed ("sleeping"). */
+    /** Resting look: tucked = faded; quiet hours or 30 idle minutes = dimmed ("sleeping"). */
     private float restingAlpha() {
         if (tucked && !peeking) return 0.75f;
-        boolean idle = unread == null && System.currentTimeMillis() - Usage.last(ctx) > Usage.IDLE_MS;
+        if (Prefs.quietNow(ctx)) return 0.6f;
+        if (Usage.tired(ctx)) return 0.7f;
+        boolean idle = unread.isEmpty() && working.isEmpty() && System.currentTimeMillis() - Usage.last(ctx) > Usage.IDLE_MS;
         return idle ? 0.82f : 1f;
     }
 
@@ -278,7 +358,7 @@ final class Overlay {
         if (!attached) return;
         if (tucked) setTucked(false);
         play(2000);
-        showBubble(Pets.cry(p.getInt(Prefs.DEX, 25)), null, 1600);
+        if (!unread.isEmpty()) showList(); else showBubble(Pets.cry(p.getInt(Prefs.DEX, 25)), null, 1600);
     }
 
     // ---- reactions ----
@@ -287,7 +367,7 @@ final class Overlay {
     };
 
     void play(long ms) {
-        if (!attached) return;
+        if (!attached || fainted) return;
         if (sprite instanceof AnimatedImageDrawable) {
             AnimatedImageDrawable a = (AnimatedImageDrawable) sprite;
             a.setRepeatCount(AnimatedImageDrawable.REPEAT_INFINITE);
@@ -304,15 +384,30 @@ final class Overlay {
             img.animate().translationY(0).setDuration(160).withEndAction(() -> hop(n - 1)));
     }
 
+    /** Error / usage limit: pet lies down, greyed out, until the next prompt or a tap. */
+    private void setFaint(boolean f) {
+        fainted = f;
+        if (f) {
+            stopAnim.run();
+            ColorMatrix cm = new ColorMatrix();
+            cm.setSaturation(0.15f);
+            img.setColorFilter(new ColorMatrixColorFilter(cm));
+            img.animate().rotation(right ? -90 : 90).translationY(S * 0.12f).setDuration(350);
+        } else {
+            img.clearColorFilter();
+            img.animate().rotation(0).translationY(0).setDuration(250);
+        }
+    }
+
     /** Thunderbolt burst around the pet, coloured by today's usage (red for questions). */
-    private void thunder(boolean ask) {
+    private void thunder(int color, int strikes) {
         if (!attached || !p.getBoolean(Prefs.BOLT, true)) return;
         int fs = fp.width;
         fp.x = visX() + S / 2 - fs / 2;
         fp.y = pp.y + S / 2 - fs / 2;
         if (!boltOn) try { wm.addView(bolt, fp); boltOn = true; } catch (Throwable t) { return; }
         else try { wm.updateViewLayout(bolt, fp); } catch (Throwable ignored) {}
-        bolt.play(Usage.color(ctx, ask), ask ? 3 : 2, () -> h.post(this::hideBolt));
+        bolt.play(color, strikes, () -> h.post(this::hideBolt));
     }
 
     private void hideBolt() {
@@ -335,54 +430,102 @@ final class Overlay {
 
     private final Runnable bubbleOff = () -> { hideBubble(); if (peeking) h.postDelayed(tuckBack, 400); };
 
-    /** quiet = the user is looking at the source app already: just a hop. */
-    void react(Ev ev, boolean quiet) {
+    void working(Ev ev, boolean on) {
+        working.removeIf(x -> x.sid.equals(ev.sid));
+        if (on) working.add(ev);
+        if (on && fainted) setFaint(false);
+        refreshBadge();
+        restAlpha(true);
+    }
+
+    /**
+     * quiet = the user is already looking at the source app: just a hop.
+     * night = quiet hours: badge only (questions still show their Yes / No).
+     */
+    void react(Ev ev, boolean quiet, boolean night) {
         if (!attached) return;
-        if (Ev.WORKING.equals(ev.state)) {
-            if (unread == null) { setBadge("…", 0xFF6E6E78); restAlpha(true); }
-            return;
-        }
+        working.removeIf(x -> x.sid.equals(ev.sid));
         if (quiet) {
-            unread = null;
-            setBadge(null, 0);
+            unread.remove(ev.sid);
+            if (ev.failed()) setFaint(true); else if (fainted) setFaint(false);
+            refreshBadge();
             restAlpha(true);
             play(1500);
             describe();
             return;
         }
-        unread = ev;
-        boolean input = Ev.INPUT.equals(ev.state);
-        setBadge(input ? "⚡" : "✓", input ? Usage.ASK : 0xFF2F9E44);
+        unread.remove(ev.sid);
+        unread.put(ev.sid, ev);
+        if (ev.failed()) setFaint(true); else if (fainted) setFaint(false);
+        refreshBadge();
+        describe();
+        if (night && !ev.hasChoice()) { restAlpha(true); return; }
         if (tucked) { peeking = true; slideTo(visX(), null); }
         else restAlpha(true);
-        play(3600);
-        h.postDelayed(() -> thunder(input), tucked ? 260 : 0);
-        buzz(input);
+        if (!ev.failed()) {
+            play(3600);
+            int col = ev.needsYou() ? Usage.ASK : Usage.color(ctx, false);
+            h.postDelayed(() -> thunder(col, ev.needsYou() ? 3 : 2), tucked ? 260 : 0);
+        }
+        if (!night) buzz(ev.needsYou());
+        showEvent(ev);
+    }
+
+    private void showEvent(Ev ev) {
         SpannableStringBuilder sb = new SpannableStringBuilder();
-        sb.append(input ? ev.label() + " needs you" : ev.label());
+        sb.append(ev.label()).append(ev.verb());
+        if (unread.size() > 1) sb.append("  (+").append(String.valueOf(unread.size() - 1)).append(")");
         sb.setSpan(new StyleSpan(Typeface.BOLD), 0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        String body = ev.text.isEmpty() ? (input ? "Waiting for your answer" : "Reply ready") : ev.text;
+        String body = ev.text.isEmpty() ? (ev.needsYou() ? "Waiting for your answer" : "Reply ready") : ev.text;
         sb.append("\n").append(body);
         long ms = ev.hasChoice() ? 10 * 60_000L : p.getInt(Prefs.BUBBLE_SEC, 8) * 1000L;
         showBubble(sb, ev, ms);
-        describe();
+    }
+
+    /** Plan usage warning: peek, bolt in the usage colour, bubble; not an unread reply. */
+    void note(Ev ev) {
+        if (!attached || Prefs.quietNow(ctx)) return;
+        if (tucked) { peeking = true; slideTo(visX(), null); }
+        play(2500);
+        h.postDelayed(() -> thunder(Usage.color(ctx, false), 2), tucked ? 260 : 0);
+        SpannableStringBuilder sb = new SpannableStringBuilder("Plan usage");
+        sb.setSpan(new StyleSpan(Typeface.BOLD), 0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sb.append("\n").append(ev.text);
+        showBubble(sb, null, 9000);
+        restAlpha(true);
     }
 
     void clearIf(String key) {
-        if (unread != null && key != null && key.equals(unread.key)) clearUnread();
+        if (key == null) return;
+        for (Ev e : new ArrayList<>(unread.values())) if (key.equals(e.key)) markRead(e);
     }
 
     void answered(String id) {
-        if (unread != null && id.equals(unread.ask)) clearUnread();
+        for (Ev e : new ArrayList<>(unread.values())) if (id.equals(e.ask)) markRead(e);
     }
 
-    private void clearUnread() {
-        unread = null;
-        setBadge(null, 0);
-        hideBubble();
+    void markRead(Ev e) {
+        if (e == null) return;
+        unread.remove(e.sid);
+        if (shown != null && shown.sid.equals(e.sid)) hideBubble();
+        if (unread.isEmpty() && fainted) setFaint(false);
+        refreshBadge();
         restAlpha(true);
         describe();
         if (peeking) h.postDelayed(tuckBack, 300);
+    }
+
+    private void refreshBadge() {
+        Ev l = latest();
+        if (unread.size() > 1) setBadge(String.valueOf(Math.min(unread.size(), 9)), l != null && l.needsYou() ? Usage.ASK : 0xFF1971C2);
+        else if (l != null) {
+            if (l.needsYou()) setBadge("⚡", Usage.ASK);
+            else if (Ev.ERROR.equals(l.state)) setBadge("✖", 0xFF868E96);
+            else if (Ev.LIMIT.equals(l.state)) setBadge("⌛", 0xFF868E96);
+            else setBadge("✓", 0xFF2F9E44);
+        } else if (!working.isEmpty()) setBadge("…", 0xFF6E6E78);
+        else if (Prefs.quietNow(ctx)) setBadge("z", 0xFF5F3DC4);
+        else setBadge(null, 0);
     }
 
     private void setBadge(String t, int color) {
@@ -407,14 +550,14 @@ final class Overlay {
         g.setColor(bg);
         g.setCornerRadius(dp(24));
         b.setBackground(g);
-        b.setMinWidth(dp(64));
-        b.setMinimumWidth(dp(64));
+        b.setMinWidth(dp(56));
+        b.setMinimumWidth(dp(56));
         b.setMinHeight(dp(48));
         b.setMinimumHeight(dp(48));
-        b.setPadding(dp(14), 0, dp(14), 0);
+        b.setPadding(dp(12), 0, dp(12), 0);
         b.setOnClickListener(l);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(48));
-        lp.setMargins(0, dp(8), dp(8), 0);
+        lp.setMargins(0, dp(8), dp(6), 0);
         b.setLayoutParams(lp);
         return b;
     }
@@ -425,20 +568,51 @@ final class Overlay {
         if (ev.ask != null) {
             final String id = ev.ask;
             choices.addView(choice("Yes", 0xFF2F9E44, Color.WHITE, v -> Answer.send(ctx, id, "allow")));
+            if (ev.always) choices.addView(choice("Always", 0xFF1971C2, Color.WHITE, v -> Answer.send(ctx, id, "always")));
             choices.addView(choice("No", 0xFFE03131, Color.WHITE, v -> Answer.send(ctx, id, "deny")));
         } else {
             int k = 0;
             for (Notification.Action a : ev.actions) {
                 if (a.getRemoteInputs() != null || a.actionIntent == null || k++ >= 3) continue;
                 final PendingIntent pi = a.actionIntent;
-                choices.addView(choice(String.valueOf(a.title), 0xFFFFCB05, 0xFF1B1B1F, v -> { sendPi(pi); clearUnread(); }));
+                choices.addView(choice(String.valueOf(a.title), 0xFFFFCB05, 0xFF1B1B1F, v -> { sendPi(pi); markRead(ev); }));
             }
         }
         choices.setVisibility(choices.getChildCount() > 0 ? View.VISIBLE : View.GONE);
     }
 
+    /** Several sessions waiting: one row each (tap = read it). */
+    private void showList() {
+        rows.removeAllViews();
+        List<Ev> all = new ArrayList<>(unread.values());
+        for (int i = all.size() - 1; i >= 0 && rows.getChildCount() < 5; i--) {
+            Ev e = all.get(i);
+            TextView t = new TextView(ctx);
+            SpannableStringBuilder sb = new SpannableStringBuilder(e.label() + e.verb());
+            sb.setSpan(new StyleSpan(Typeface.BOLD), 0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.append("\n").append(e.text.isEmpty() ? "Reply ready" : e.text);
+            t.setText(sb);
+            t.setTextSize(13);
+            t.setTextColor(0xFF1B1B1F);
+            t.setMaxLines(2);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            t.setMaxWidth(dp(250));
+            t.setMinHeight(dp(48));
+            t.setPadding(0, dp(6), 0, dp(6));
+            t.setOnClickListener(v -> read(e));
+            rows.addView(t);
+        }
+        SpannableStringBuilder head = new SpannableStringBuilder(unread.size() + " sessions waiting");
+        head.setSpan(new StyleSpan(Typeface.BOLD), 0, head.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        showBubble(head, null, 12_000);
+        rows.setVisibility(View.VISIBLE);
+        placeBubble();
+    }
+
     private void showBubble(CharSequence text, Ev ev, long ms) {
+        shown = ev;
         bubbleText.setText(text);
+        rows.setVisibility(View.GONE);
         fillChoices(ev);
         if (!bubbleOn) {
             placeBubble();
@@ -449,6 +623,7 @@ final class Overlay {
     }
 
     private void placeBubble() {
+        measureScreen();
         bubble.measure(View.MeasureSpec.makeMeasureSpec(dp(274), View.MeasureSpec.AT_MOST), View.MeasureSpec.UNSPECIFIED);
         int bw = bubble.getMeasuredWidth(), bh = bubble.getMeasuredHeight();
         int px = visX();
@@ -461,6 +636,7 @@ final class Overlay {
         h.removeCallbacks(bubbleOff);
         if (bubbleOn) try { wm.removeViewImmediate(bubble); } catch (Throwable ignored) {}
         bubbleOn = false;
+        shown = null;
     }
 
     private boolean sendPi(PendingIntent pi) {
@@ -473,27 +649,53 @@ final class Overlay {
         } catch (Throwable t) { return false; }
     }
 
-    void openUnread() {
-        Ev ev = unread;
-        if (ev != null && ev.ask != null) Answer.send(ctx, ev.ask, "terminal"); // answer it in Termux instead
-        clearUnread();
-        Chip.clear(ctx);
+    /** Pet tap: open the reply's app (Claude app > Duet > Termux). A pending Yes/No question moves to the terminal. */
+    void openApp(Ev ev) {
         if (ev == null) return;
-        boolean ok = ev.open != null && sendPi(ev.open);
-        if (!ok && ev.pkg != null) {
-            Intent i = ctx.getPackageManager().getLaunchIntentForPackage(ev.pkg);
-            if (i != null) try { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); ctx.startActivity(i); } catch (Throwable ignored) {}
-        }
+        if (ev.ask != null) Answer.send(ctx, ev.ask, "terminal");
+        markRead(ev);
+        Chip.clear(ctx);
+        if (ev.open != null && sendPi(ev.open)) return;
+        try { ctx.startActivity(Chip.appIntent(ctx, ev)); } catch (Throwable ignored) {}
+    }
+
+    /** Bubble tap: the full reply. */
+    void read(Ev ev) {
+        hideBubble();
+        Store.save(ctx, ev);
+        Intent i = new Intent(ctx, ReplyActivity.class).putExtra("id", ev.id)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        try { ctx.startActivity(i); } catch (Throwable ignored) {}
+        if (!ev.hasChoice()) markRead(ev);
+    }
+
+    /** "What? Pikachu is evolving!" */
+    void evolve(int from, int to, Runnable commit) {
+        h.postDelayed(() -> {
+            if (!attached) { commit.run(); return; }
+            if (tucked) { peeking = true; slideTo(visX(), null); }
+            showBubble("What? " + Pets.name(from) + " is evolving!", null, 2600);
+            thunder(0xFFFFFFFF, 5);
+            h.postDelayed(() -> {
+                commit.run();
+                play(3000);
+                showBubble("Congratulations! " + Pets.name(from) + " evolved into " + Pets.name(to) + "!", null, 4500);
+            }, 2200);
+        }, 4200);
     }
 
     private void tap() {
         if (tucked && !peeking) {
             setTucked(false);
-            if (unread != null) react(unread, false);
+            if (unread.size() > 1) showList();
+            else if (!unread.isEmpty()) showEvent(latest());
             return;
         }
-        if (unread != null) { openUnread(); return; }
+        if (unread.size() > 1) { if (bubbleOn && rows.getVisibility() == View.VISIBLE) openApp(latest()); else showList(); return; }
+        if (!unread.isEmpty()) { openApp(latest()); return; }
+        if (fainted) { setFaint(false); return; }
         play(2400);
+        Cry.play(ctx, p.getInt(Prefs.DEX, 25));
         showBubble(Pets.cry(p.getInt(Prefs.DEX, 25)), null, 1800);
     }
 
@@ -503,17 +705,22 @@ final class Overlay {
         try { ctx.startActivity(i); } catch (Throwable ignored) {}
     }
 
-    /** TalkBack: tap = open/bring out; actions for tuck, settings, Yes/No. */
+    /** TalkBack: tap = open/bring out; actions for read, tuck, settings, Yes/Always/No. */
     private final class A11y extends View.AccessibilityDelegate {
         @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
             super.onInitializeAccessibilityNodeInfo(host, info);
             info.setClassName(Button.class.getName());
+            Ev l = latest();
             info.addAction(new AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,
-                tucked && !peeking ? "bring the pet out" : unread != null ? "open " + unread.label() : "say hi"));
+                tucked && !peeking ? "bring the pet out" : l != null ? "open " + l.label() : "say hi"));
             info.addAction(new AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, "open pet settings"));
-            if (unread != null) info.addAction(new AccessibilityNodeInfo.AccessibilityAction(A_OPEN, "Open " + unread.label()));
-            if (unread != null && unread.ask != null) {
+            if (l != null) {
+                info.addAction(new AccessibilityNodeInfo.AccessibilityAction(A_READ, "Read the full reply"));
+                info.addAction(new AccessibilityNodeInfo.AccessibilityAction(A_OPEN, "Open " + l.label()));
+            }
+            if (l != null && l.ask != null) {
                 info.addAction(new AccessibilityNodeInfo.AccessibilityAction(A_YES, "Answer Yes"));
+                if (l.always) info.addAction(new AccessibilityNodeInfo.AccessibilityAction(A_ALWAYS, "Answer Always"));
                 info.addAction(new AccessibilityNodeInfo.AccessibilityAction(A_NO, "Answer No"));
             }
             info.addAction(new AccessibilityNodeInfo.AccessibilityAction(tucked ? A_SHOW : A_TUCK, tucked ? "Bring out from the edge" : "Tuck away at the edge"));
@@ -521,13 +728,15 @@ final class Overlay {
         }
 
         @Override public boolean performAccessibilityAction(View host, int action, Bundle args) {
+            Ev l = latest();
             if (action == AccessibilityNodeInfo.ACTION_CLICK) { tap(); return true; }
             if (action == AccessibilityNodeInfo.ACTION_LONG_CLICK || action == A_SET) { openSettings(); return true; }
-            if (action == A_OPEN) { openUnread(); return true; }
+            if (action == A_OPEN && l != null) { openApp(l); return true; }
+            if (action == A_READ && l != null) { read(l); return true; }
             if (action == A_TUCK) { setTucked(true); return true; }
             if (action == A_SHOW) { setTucked(false); return true; }
-            if ((action == A_YES || action == A_NO) && unread != null && unread.ask != null) {
-                Answer.send(ctx, unread.ask, action == A_YES ? "allow" : "deny");
+            if ((action == A_YES || action == A_NO || action == A_ALWAYS) && l != null && l.ask != null) {
+                Answer.send(ctx, l.ask, action == A_YES ? "allow" : action == A_ALWAYS ? "always" : "deny");
                 return true;
             }
             return super.performAccessibilityAction(host, action, args);
@@ -553,11 +762,17 @@ final class Overlay {
                 case MotionEvent.ACTION_MOVE:
                     if (vt != null) vt.addMovement(e);
                     float dx = e.getRawX() - rx, dy = e.getRawY() - ry;
-                    if (!moved && Math.hypot(dx, dy) > slop) { moved = true; h.removeCallbacks(lp); hideBubble(); hideBolt(); root.setAlpha(1f); }
+                    if (!moved && Math.hypot(dx, dy) > slop) { moved = true; h.removeCallbacks(lp); hideBubble(); hideBolt(); root.setAlpha(1f); showTrash(); }
                     if (moved) {
                         pp.x = Math.round(sx + dx);
                         pp.y = clampY(Math.round(sy + dy));
                         update();
+                        boolean hot = nearTrash();
+                        if (hot != overTrash) {
+                            overTrash = hot;
+                            styleTrash(hot);
+                            if (hot) root.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                        }
                     }
                     return true;
                 case MotionEvent.ACTION_UP:
@@ -565,8 +780,10 @@ final class Overlay {
                     h.removeCallbacks(lp);
                     float vx = 0;
                     if (vt != null) { vt.addMovement(e); vt.computeCurrentVelocity(1000); vx = vt.getXVelocity(); vt.recycle(); vt = null; }
-                    if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) { settle(0); return true; }
+                    if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) { hideTrash(); settle(0); return true; }
                     if (!moved) { if (!longDone) { v.performClick(); tap(); } return true; }
+                    if (nearTrash()) { dismiss(); return true; }
+                    hideTrash();
                     settle(vx);
                     return true;
             }
@@ -583,7 +800,8 @@ final class Overlay {
                 newRight = cx > W / 2;
                 tuck = pp.x < -S * 0.25f || pp.x > W - S * 0.75f;              // dragged past the edge = hide
             }
-            if (newRight != right) { right = newRight; placeBadge(); }
+            if (newRight != right) { right = newRight; placeBadge(); if (fainted) setFaint(true); }
+            pp.y = Math.min(pp.y, yMax());
             yf = (pp.y - yMin()) / (float) Math.max(1, yMax() - yMin());
             tucked = tuck;
             peeking = false;

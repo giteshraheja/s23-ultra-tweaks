@@ -1,1 +1,5 @@
-<resources><string name="app">PokéPet</string></resources>
+<resources>
+    <string name="app">PokéPet</string>
+    <string name="call">Call pet</string>
+    <string name="call_long">Bring the pet back</string>
+</resources>

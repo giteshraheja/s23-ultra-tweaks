@@ -173,12 +173,42 @@ public class SettingsActivity extends Activity {
         bc.addView(slider("Status bar text stays for", Prefs.CHIP_SEC, 10, 120, 30, "s"));
         bc.addView(slider("Speech bubble stays for", Prefs.BUBBLE_SEC, 3, 20, 8, "s"));
         bc.addView(sw("Thunderbolt when Claude is done or needs you", Prefs.BOLT, true, null));
+        bc.addView(sw("Running timer in the status bar while Claude Code works", Prefs.TIMER, true, null));
         bc.addView(sw("Short vibration on replies", Prefs.HAPTIC, true, null));
+        bc.addView(sw("Pokémon cry on replies (only with the ringer on)", Prefs.CRY, false, on -> {
+            p.edit().putBoolean(Prefs.CRY, on).apply();
+            int dx = p.getInt(Prefs.DEX, 25);
+            if (on && !Pets.cryBundled(this, dx)) new Thread(() -> Pets.fetch(this, dx, false)).start();
+            if (on) Cry.play(this, dx);
+        }));
         bc.addView(sw("Stay quiet when Termux or Claude is already open", Prefs.QUIET, true, null));
+        bc.addView(sw("Tapping the pet opens the Claude app (off: Termux) for Claude Code replies", Prefs.CC_OPEN, true, on ->
+            p.edit().putString(Prefs.CC_OPEN, on ? "claude" : "termux").apply(), "claude".equals(p.getString(Prefs.CC_OPEN, "claude"))));
         bc.addView(sw("Hide the pet in landscape (videos, games)", Prefs.LANDSCAPE_HIDE, true, null));
         bc.addView(sw("Show the pet", Prefs.SHOW, true, null));
         TextView note = text(Chip.status(this) + ". On Samsung, if no text shows in the status bar: Developer options > Live notifications for all apps.", 12, sub, false);
         bc.addView(note);
+
+        LinearLayout qc = card("Quiet hours");
+        qc.addView(sw("Pet naps: no bubble, sound or status bar text (Yes / No questions still show)", Prefs.QH, false, null));
+        LinearLayout qr = row();
+        Button from = button("", v -> {}), to = button("", v -> {});
+        Runnable label = () -> {
+            from.setText("From " + hhmm(p.getInt(Prefs.QH_FROM, 23 * 60)));
+            to.setText("To " + hhmm(p.getInt(Prefs.QH_TO, 7 * 60)));
+        };
+        label.run();
+        from.setOnClickListener(v -> time(Prefs.QH_FROM, 23 * 60, label));
+        to.setOnClickListener(v -> time(Prefs.QH_TO, 7 * 60, label));
+        qr.addView(from);
+        qr.addView(to);
+        qc.addView(qr);
+
+        LinearLayout ec = card("Evolution");
+        ec.addView(sw("Evolve with use (every " + Pets.EVO_XP + " replies)", Prefs.EVOLVE, true, null));
+        int pet = p.getInt(Prefs.DEX, 25), nx = Pets.next(pet);
+        ec.addView(text(nx == 0 ? Pets.name(pet) + " is in its final form. Pick Pichu, Charmander, Riolu, Cosmog… to grow one."
+            : p.getInt(Prefs.XP, 0) + " / " + Pets.EVO_XP + " replies until " + Pets.name(pet) + " evolves into " + Pets.name(nx) + ".", 13, sub, false));
 
         LinearLayout sc = card("React to");
         sc.addView(sw("Claude Code in Termux (hooks)", Prefs.SRC + "cc", true, null));
@@ -187,47 +217,94 @@ public class SettingsActivity extends Activity {
         sc.addView(sw("Claude Duet", Prefs.SRC + "duet", true, null));
         sc.addView(sw("Scheduled tasks, research, dispatch", Prefs.SRC + "other", true, null));
 
+        LinearLayout ac = card("Plan usage");
+        java.util.List<Accounts.U> accts = Accounts.all(this);
+        boolean anyUsage = false;
+        for (Accounts.U u : accts) {
+            if (u.h5 < 0 && u.d7 < 0) continue;
+            anyUsage = true;
+            TextView an = text(u.name + (u.fresh() ? "" : "  (old)"), 14, fg, true);
+            an.setPadding(0, dp(6), 0, 0);
+            ac.addView(an);
+            ac.addView(bar("5 hours", u.h5, Accounts.resetText(this, u.r5)));
+            ac.addView(bar("Week", u.d7, u.r7 > 0 ? android.text.format.DateFormat.format("EEE HH:mm", u.r7 * 1000).toString() : ""));
+        }
+        if (!anyUsage) ac.addView(text("Shows up after the next Claude Code reply (it comes from the Claude Code status line; run  pokepet-hook install  if it never does).", 13, sub, false));
+        ac.addView(text("Each Claude account you log in with gets its own bars. The pet's thunderbolt follows the current account: yellow below 50 %, orange to 80 %, red to 95 %, purple when nearly out; you get one warning at 80 % and one at 95 %.", 12, sub, false));
+
         LinearLayout uc = card("Today");
         int n = Usage.count(this);
         uc.addView(text(n + " repl" + (n == 1 ? "y" : "ies") + " · charge: " + Usage.LEVEL[Usage.level(this)]
             + "\nThe thunderbolt changes colour as you use Claude more today: yellow → gold (5) → orange (20) → electric blue (50). After 30 quiet minutes the pet dims and naps.", 13, sub, false));
-        java.util.List<String> hist = Usage.history(this);
+        java.util.List<Ev> hist = Store.recent(this, 15);
         if (hist.isEmpty()) uc.addView(text("No replies yet.", 13, sub, false));
-        for (int i = 0; i < Math.min(12, hist.size()); i++) {
-            String[] f = hist.get(i).split("\t", 3);
+        for (Ev e : hist) {
             TextView t = text("", 13, fg, false);
             SpannableStringBuilder sb = new SpannableStringBuilder();
-            sb.append(f[0]).append("  ").append(f.length > 1 ? f[1] : "");
+            sb.append(android.text.format.DateFormat.getTimeFormat(this).format(new java.util.Date(e.at))).append("  ").append(e.label()).append(e.verb());
             sb.setSpan(new StyleSpan(Typeface.BOLD), 0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            if (f.length > 2 && !f[2].isEmpty()) sb.append("\n").append(f[2]);
+            if (!e.text.isEmpty()) sb.append("\n").append(e.text.length() > 140 ? e.text.substring(0, 140) + "…" : e.text);
             t.setText(sb);
-            t.setPadding(0, dp(8), 0, 0);
+            t.setPadding(0, dp(8), 0, dp(4));
+            t.setMinHeight(dp(48));
+            t.setOnClickListener(v -> startActivity(new Intent(this, ReplyActivity.class).putExtra("id", e.id)));
             uc.addView(t);
         }
 
         LinearLayout tc = card("Try it");
         LinearLayout tr = row();
-        tr.addView(button("Reply", v -> test(Ev.DONE, "Done: the floating pet now reacts to Claude replies and shows the first letters in the status bar.")));
-        tr.addView(button("Needs you", v -> test(Ev.INPUT, "Claude needs your permission to run a command")));
+        tr.addView(button("Reply", v -> test(Ev.DONE, "Done: the floating pet now reacts to Claude replies and shows the first letters in the status bar.\n\n**Tap the bubble** to read the whole reply, like this one, with `code` and:\n```\npokepet-hook install\n```")));
         tr.addView(button("Yes / No", v -> {
             Ev e = new Ev(Ev.INPUT, "cc", "test", "Bash: echo hello (test question, nothing runs)", PetService.TERMUX, null, "test");
             e.ask = "test" + System.currentTimeMillis();
+            e.always = true;
             PetService.deliver(this, e);
             moveTaskToBack(true);
         }));
+        tr.addView(button("Working", v -> test(Ev.WORKING, "")));
         tc.addView(tr);
-        tc.addView(text("Claude Code in Termux: run  pokepet-hook install  once (Stop, Notification, UserPromptSubmit and PermissionRequest hooks). "
-            + "When Claude Code asks for permission while you are in another app, the pop-up and the pet's bubble show Yes / No. Open Termux or Claude and the question moves back to the terminal.\n\n"
+        LinearLayout tr2 = row();
+        tr2.addView(button("Error", v -> test(Ev.ERROR, "API Error: 500 (test)")));
+        tr2.addView(button("Limit", v -> test(Ev.LIMIT, "You've hit your usage limit (test)")));
+        tc.addView(tr2);
+        tc.addView(text("Claude Code in Termux: run  pokepet-hook install  once (Stop, StopFailure, Notification, UserPromptSubmit and PermissionRequest hooks). "
+            + "When Claude Code asks for permission while you are in another app, the pop-up and the pet's bubble show Yes / Always / No. Open Termux or Claude and the question moves back to the terminal.\n\n"
+            + "Tap the pet: opens the Claude app (or Duet, then Termux). Tap the bubble: the whole reply. Several sessions waiting: the pet shows a number; tap it for the list.\n\n"
             + "Lost the pet? Tap the \"Call pet\" icon, or add the PokéPet tile to Quick Settings.", 12, sub, false));
     }
 
+    private View bar(String label, int pct, String reset) {
+        LinearLayout v = new LinearLayout(this);
+        v.setOrientation(LinearLayout.VERTICAL);
+        v.setPadding(0, dp(4), 0, dp(2));
+        v.addView(text(label + ": " + (pct < 0 ? "–" : pct + "%") + (reset.isEmpty() ? "" : " · resets " + reset), 13, sub, false));
+        android.widget.ProgressBar pb = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pb.setMax(100);
+        pb.setProgress(Math.max(0, pct));
+        int col = pct < 50 ? 0xFFFFC400 : pct < 80 ? 0xFFFF9A1F : pct < 95 ? 0xFFFF4D2E : 0xFFB15CFF;
+        pb.setProgressTintList(android.content.res.ColorStateList.valueOf(col));
+        pb.setContentDescription(label + " " + Math.max(0, pct) + " percent used");
+        v.addView(pb, new LinearLayout.LayoutParams(-1, dp(10)));
+        return v;
+    }
+
+    private static String hhmm(int m) { return String.format(java.util.Locale.ROOT, "%02d:%02d", m / 60, m % 60); }
+
+    private void time(String key, int def, Runnable after) {
+        int m = p.getInt(key, def);
+        new android.app.TimePickerDialog(this, (tp, hh, mm) -> { p.edit().putInt(key, hh * 60 + mm).apply(); after.run(); },
+            m / 60, m % 60, android.text.format.DateFormat.is24HourFormat(this)).show();
+    }
+
     private void test(String state, String text) {
-        PetService.deliver(this, new Ev(state, "cc", "test", text, PetService.TERMUX, null, "test"));
+        PetService.deliver(this, new Ev(state, "cc", "test", text, PetService.TERMUX, null, "test", "cc:test", System.currentTimeMillis()));
         if (!Ev.WORKING.equals(state)) moveTaskToBack(true);
     }
 
     private void pick(int dex) {
+        if (dex != p.getInt(Prefs.DEX, 25)) p.edit().putInt(Prefs.XP, 0).apply();
         p.edit().putInt(Prefs.DEX, dex).apply();
+        if (p.getBoolean(Prefs.CRY, false) && !Pets.cryBundled(this, dex)) new Thread(() -> Pets.fetch(this, dex, false)).start();
         if (p.getBoolean(Prefs.SHINY, false) && Pets.downloaded(this, dex, true).length() == 0)
             fetch(dex, true, () -> { p.edit().putLong(Prefs.REV, System.currentTimeMillis()).apply(); updateHero(); });
         markSelected(dex);
@@ -395,11 +472,15 @@ public class SettingsActivity extends Activity {
     interface On { void set(boolean on); }
 
     private View sw(String label, String key, boolean def, On after) {
+        return sw(label, key, def, after, p.getBoolean(key, def));
+    }
+
+    private View sw(String label, String key, boolean def, On after, boolean checked) {
         Switch s = new Switch(this);
         s.setText(label);
         s.setTextColor(fg);
         s.setTextSize(14);
-        s.setChecked(p.getBoolean(key, def));
+        s.setChecked(checked);
         s.setPadding(0, dp(8), 0, dp(8));
         s.setOnCheckedChangeListener((v, on) -> {
             if (after != null) after.set(on);

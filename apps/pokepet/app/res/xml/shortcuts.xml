@@ -1,0 +1,7 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="call" android:enabled="true" android:icon="@drawable/ic_call"
+        android:shortcutShortLabel="@string/call" android:shortcutLongLabel="@string/call_long">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="dev.gitesh.pokepet" android:targetClass="dev.gitesh.pokepet.BringBack" />
+    </shortcut>
+</shortcuts>

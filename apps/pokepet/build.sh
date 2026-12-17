@@ -9,12 +9,17 @@ for n in $DEX; do
   f=app/assets/sprites/$n.gif
   [ -s "$f" ] || curl -sfL --retry 2 -o "$f" "$BASE/other/showdown/$n.gif" || curl -sfL --retry 2 -o "$f" "$BASE/other/home/$n.png" || { rm -f "$f"; echo "no sprite $n"; }
 done
+mkdir -p app/assets/cries
+for n in $DEX; do
+  f=app/assets/cries/$n.ogg
+  [ -s "$f" ] || curl -sfL --retry 2 -o "$f" "https://raw.githubusercontent.com/PokeAPI/cries/main/cries/pokemon/latest/$n.ogg" || { rm -f "$f"; echo "no cry $n"; }
+done
 [ -s app/res/drawable-nodpi/ic_launcher.png ] || curl -sfL -o app/res/drawable-nodpi/ic_launcher.png "$BASE/25.png"
 mkdir -p "$B/gen"; aapt package -f -m -J "$B/gen" -M app/AndroidManifest.xml -S app/res -I "$SDK"
-javac -Xlint:-options --release 11 -encoding UTF-8 -cp "$SDK" -d "$B/classes" $(find app/src "$B/gen" -name '*.java') 2>&1 | grep -v 'uses or overrides a deprecated\|Recompile with -Xlint' || true
-ls "$B"/classes/dev/gitesh/pokepet/PetService.class >/dev/null
+javac -Xlint:-options --release 11 -encoding UTF-8 -cp "$SDK" -d "$B/classes" $(find app/src "$B/gen" -name '*.java') > "$B/javac.log" 2>&1 \
+  || { grep -v 'deprecated\|Recompile' "$B/javac.log"; exit 1; }
 d8 --release --min-api 34 --lib "$SDK" --output "$B/dex" $(find "$B/classes" -name '*.class')
-aapt package -f -M app/AndroidManifest.xml -S app/res -A app/assets -0 gif -I "$SDK" -F "$B/unsigned.apk"
+aapt package -f -M app/AndroidManifest.xml -S app/res -A app/assets -0 gif -0 ogg -I "$SDK" -F "$B/unsigned.apk"
 (cd "$B/dex" && zip -q -j ../unsigned.apk classes.dex)
 zipalign -f -p 4 "$B/unsigned.apk" "$B/aligned.apk"
 K=$HOME/.pokepet-keys; mkdir -p "$K"

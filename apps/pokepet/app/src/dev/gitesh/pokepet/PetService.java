@@ -11,6 +11,8 @@ import android.os.Bundle;
 import android.os.Parcelable;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
+import java.util.HashMap;
+import java.util.Map;
 
 /** Kept alive by the system (notification access), so no foreground service is needed. Hosts the overlay. */
 public class PetService extends NotificationListenerService implements SharedPreferences.OnSharedPreferenceChangeListener {
@@ -23,6 +25,7 @@ public class PetService extends NotificationListenerService implements SharedPre
     private SharedPreferences p;
     private long lastCc;
     private String lastSig;
+    private final Map<String, Long> workStart = new HashMap<>();
 
     @Override public void onListenerConnected() {
         inst = this;
@@ -63,6 +66,9 @@ public class PetService extends NotificationListenerService implements SharedPre
                 break;
             case Prefs.SIZE: ov.rebuildIfSizeChanged(); break;
             case Prefs.LANDSCAPE_HIDE: ov.onConfig(); break;
+            case Prefs.TIMER:
+                if (!sp.getBoolean(Prefs.TIMER, true)) for (String s : workStart.keySet()) Chip.stopWorking(this, s);
+                break;
         }
     }
 
@@ -77,14 +83,59 @@ public class PetService extends NotificationListenerService implements SharedPre
 
     void handle(Ev e) {
         if (!Prefs.src(this, e.src)) return;
-        if ("cc".equals(e.src) && !Ev.WORKING.equals(e.state)) lastCc = System.currentTimeMillis();
+        Ev.showAcct = Accounts.many(this);
         if (ov != null && !ov.isAttached() && p.getBoolean(Prefs.SHOW, true) && android.provider.Settings.canDrawOverlays(this)) ov.attach();
-        if (Ev.WORKING.equals(e.state)) { if (ov != null) ov.react(e, false); return; }
+        if (Ev.WORKING.equals(e.state)) {
+            long start = System.currentTimeMillis();
+            workStart.put(e.sid, start);
+            Chip.working(this, e, start);
+            if (ov != null) ov.working(e, true);
+            return;
+        }
+        if (workStart.remove(e.sid) != null) Chip.stopWorking(this, e.sid);
+        if ("cc".equals(e.src)) lastCc = System.currentTimeMillis();
+        Store.save(this, e);
         Usage.bump(this, e);
+        boolean night = Prefs.quietNow(this);
         boolean quiet = e.ask == null && p.getBoolean(Prefs.QUIET, true) && looking(e);
-        if (ov != null) ov.react(e, quiet);
-        if (!quiet) Chip.post(this, e, Pets.load(this, p.getInt(Prefs.DEX, 25), p.getBoolean(Prefs.SHINY, false)),
-            e.open != null ? e.open : Chip.launch(this, e.pkg));
+        int dex = p.getInt(Prefs.DEX, 25);
+        if (ov != null) ov.react(e, quiet, night);
+        if (!quiet) {
+            Chip.post(this, e, Pets.load(this, dex, p.getBoolean(Prefs.SHINY, false)));
+            if (!night && !e.failed()) Cry.play(this, dex);
+        }
+        if (Ev.DONE.equals(e.state)) gainXp(dex);
+    }
+
+    /** Evolution with use: every EVO_XP replies the pet evolves one stage (if it has one). */
+    private void gainXp(int dex) {
+        if (!p.getBoolean(Prefs.EVOLVE, true)) return;
+        int next = Pets.next(dex);
+        if (next == 0) return;
+        int xp = p.getInt(Prefs.XP, 0) + 1;
+        if (xp < Pets.EVO_XP) { p.edit().putInt(Prefs.XP, xp).apply(); return; }
+        p.edit().putInt(Prefs.XP, 0).apply();
+        new Thread(() -> {
+            boolean ok = Pets.fetch(this, next, p.getBoolean(Prefs.SHINY, false)) || Pets.bundled(this, next);
+            if (!ok) return;
+            new android.os.Handler(getMainLooper()).post(() -> {
+                Runnable commit = () -> p.edit().putInt(Prefs.DEX, next).apply();
+                if (ov != null && ov.isAttached()) ov.evolve(dex, next, commit); else commit.run();
+            });
+        }).start();
+    }
+
+    /** Status line reported new plan usage: warn once at 80 % and 95 % of the 5-hour window. */
+    void usageChanged() {
+        Ev.showAcct = Accounts.many(this);
+        Accounts.U u = Accounts.current(this);
+        int lvl = Accounts.crossed(this, u);
+        if (lvl == 0) return;
+        String reset = Accounts.resetText(this, u.r5);
+        String txt = lvl + "% of the 5-hour limit used" + (Ev.showAcct ? " (" + u.name + ")" : "") + (reset.isEmpty() ? "" : " · resets " + reset);
+        Ev e = new Ev(Ev.DONE, "usage", "", txt, PetService.CLAUDE, null, "usage", "usage", System.currentTimeMillis());
+        if (ov != null) ov.note(e);
+        Chip.post(this, e, Pets.load(this, p.getInt(Prefs.DEX, 25), p.getBoolean(Prefs.SHINY, false)));
     }
 
     void answered(String id, String ans) {
@@ -101,11 +152,12 @@ public class PetService extends NotificationListenerService implements SharedPre
         String fg = foreground();
         if (fg == null) return false;
         if (fg.equals(e.pkg)) return true;
-        return "cc".equals(e.src) && (fg.equals(TERMUX) || fg.equals(CLAUDE));
+        return "cc".equals(e.src) && (fg.equals(TERMUX) || fg.equals(CLAUDE) || fg.equals(DUET));
     }
 
     private String foreground() {
         try {
+            if (!((android.os.PowerManager) getSystemService(POWER_SERVICE)).isInteractive()) return null;
             UsageStatsManager um = getSystemService(UsageStatsManager.class);
             long now = System.currentTimeMillis();
             UsageEvents ue = um.queryEvents(now - 3 * 3600_000L, now);
@@ -117,7 +169,6 @@ public class PetService extends NotificationListenerService implements SharedPre
                 if (t == UsageEvents.Event.ACTIVITY_RESUMED) fg = ev.getPackageName();
                 else if (t == UsageEvents.Event.ACTIVITY_PAUSED && ev.getPackageName().equals(fg)) fg = null;
             }
-            if (!((android.os.PowerManager) getSystemService(POWER_SERVICE)).isInteractive()) return null;
             return fg;
         } catch (Throwable t) { return null; }
     }
@@ -137,23 +188,35 @@ public class PetService extends NotificationListenerService implements SharedPre
         if (text == null) text = str(x.getCharSequence(Notification.EXTRA_BIG_TEXT));
         if (text == null || text.isEmpty()) text = str(x.getCharSequence(Notification.EXTRA_TEXT));
         boolean ongoing = (n.flags & Notification.FLAG_ONGOING_EVENT) != 0;
-        String sig = sbn.getKey() + "|" + text;
+        String sig = sbn.getKey() + "|" + text + "|" + ongoing;
         if (sig.equals(lastSig)) return;               // updates of the same notification
         lastSig = sig;
-        if (ongoing) { handle(new Ev(Ev.WORKING, src, title, text, pkg, n.contentIntent, sbn.getKey())); return; }
+        String sid = pkg + ":" + (title == null ? sbn.getKey() : title);
+        if (ongoing) {
+            if (!workStart.containsKey(sid)) handle(new Ev(Ev.WORKING, src, title, text, pkg, n.contentIntent, sbn.getKey(), sid, System.currentTimeMillis()));
+            return;
+        }
         // Remote Control mirrors this Termux session: the hook already reacted.
         if ("code".equals(src) && System.currentTimeMillis() - lastCc < 20_000) return;
         boolean hasButtons = false;
         if (n.actions != null) for (Notification.Action a : n.actions) if (a.getRemoteInputs() == null) hasButtons = true;
-        String state = looksLikeQuestion(title, text) ? Ev.INPUT : Ev.DONE;
-        Ev e = new Ev(state, src, title, text, pkg, n.contentIntent, sbn.getKey());
+        String state = looksLikeQuestion(title, text) ? Ev.INPUT : looksLikeLimit(text) ? Ev.LIMIT : Ev.DONE;
+        Ev e = new Ev(state, src, title, text, pkg, n.contentIntent, sbn.getKey(), sid, System.currentTimeMillis());
         if (Ev.INPUT.equals(state) && hasButtons) e.actions = n.actions; // e.g. Allow / Deny from a remote session
+        if (n.actions != null) for (Notification.Action a : n.actions) if (a.getRemoteInputs() != null && a.actionIntent != null) e.replyAction = a;
         handle(e);
     }
 
     @Override public void onNotificationRemoved(StatusBarNotification sbn) {
         String pkg = sbn.getPackageName();
-        if ((CLAUDE.equals(pkg) || DUET.equals(pkg)) && ov != null) ov.clearIf(sbn.getKey());
+        if (!CLAUDE.equals(pkg) && !DUET.equals(pkg)) return;
+        if (ov != null) ov.clearIf(sbn.getKey());
+        if ((sbn.getNotification().flags & Notification.FLAG_ONGOING_EVENT) != 0) {
+            String title = str(sbn.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE));
+            String sid = pkg + ":" + (title == null ? sbn.getKey() : title);
+            if (workStart.remove(sid) != null) Chip.stopWorking(this, sid);
+            if (ov != null) ov.working(new Ev(Ev.WORKING, "duet", title, "", pkg, null, sbn.getKey(), sid, 0), false);
+        }
     }
 
     static String source(String pkg, String ch) {
@@ -171,6 +234,11 @@ public class PetService extends NotificationListenerService implements SharedPre
     private static boolean looksLikeQuestion(String title, String text) {
         String s = ((title == null ? "" : title) + " " + (text == null ? "" : text)).toLowerCase();
         return s.contains("needs your") || s.contains("permission") || s.contains("waiting for") || s.contains("approve");
+    }
+
+    private static boolean looksLikeLimit(String text) {
+        String s = text == null ? "" : text.toLowerCase();
+        return s.contains("usage limit") || s.contains("rate limit") || s.contains("limit reached");
     }
 
     private static String lastMessage(Bundle x) {

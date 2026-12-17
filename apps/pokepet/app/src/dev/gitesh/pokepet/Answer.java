@@ -12,19 +12,26 @@ public class Answer extends BroadcastReceiver {
     static final String ACTION = "dev.gitesh.pokepet.ANSWER";
 
     @Override public void onReceive(Context c, Intent i) {
-        send(c, i.getStringExtra("id"), i.getStringExtra("ans"));
+        String msg = null;
+        android.os.Bundle ri = android.app.RemoteInput.getResultsFromIntent(i);
+        if (ri != null && ri.getCharSequence("reply") != null) msg = ri.getCharSequence("reply").toString();
+        send(c, i.getStringExtra("id"), msg != null ? "deny" : i.getStringExtra("ans"), msg);
     }
 
-    static void send(Context c, String id, String ans) {
-        if (id == null || !id.matches("[A-Za-z0-9_-]{4,40}")) return;
-        if (!"allow".equals(ans) && !"deny".equals(ans) && !"terminal".equals(ans)) return;
+    static void send(Context c, String id, String ans) { send(c, id, ans, null); }
+
+    /** ans = allow / always / deny / terminal; msg (deny only) is passed to Claude as your answer. */
+    static void send(Context c, String id, String ans, String msg) {
+        if (ans == null || id == null || !id.matches("[A-Za-z0-9_-]{4,40}")) return;
+        if (!ans.matches("allow|always|deny|terminal")) return;
         try {
             File d = new File(c.getFilesDir(), "ans");
             d.mkdirs();
             d.setExecutable(true, false);
             c.getFilesDir().setExecutable(true, false);
             File tmp = new File(d, id + ".tmp"), f = new File(d, id);
-            try (FileOutputStream o = new FileOutputStream(tmp)) { o.write(ans.getBytes()); }
+            String body = "deny".equals(ans) && msg != null && !msg.trim().isEmpty() ? "deny\n" + msg.trim().replace('\r', ' ') : ans;
+            try (FileOutputStream o = new FileOutputStream(tmp)) { o.write(body.getBytes("UTF-8")); }
             tmp.setReadable(true, false);
             tmp.renameTo(f);
         } catch (Exception ignored) {}

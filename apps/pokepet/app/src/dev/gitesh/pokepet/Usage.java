@@ -3,12 +3,10 @@ package dev.gitesh.pokepet;
 import android.content.Context;
 import android.content.SharedPreferences;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
 import java.util.Date;
-import java.util.List;
 import java.util.Locale;
 
-/** Today's reply count drives the pet's "charge" (bolt colour); a short reply history for the settings screen. */
+/** Today's reply count drives the pet's "charge" (bolt colour). */
 final class Usage {
     static final String[] LEVEL = {"Resting", "Charged", "Supercharged", "Overcharged"};
     private static final int[] DONE = {0xFFFFE14D, 0xFFFFC400, 0xFFFF8A1F, 0xFF5EC8FF};
@@ -27,27 +25,25 @@ final class Usage {
         return n >= 50 ? 3 : n >= 20 ? 2 : n >= 5 ? 1 : 0;
     }
 
-    static int color(Context c, boolean ask) { return ask ? ASK : DONE[level(c)]; }
+    /** Bolt colour: plan usage of the current account when known (yellow < 50 %, orange < 80 %, red < 95 %, purple = nearly out), else today's reply count. */
+    static int color(Context c, boolean ask) {
+        if (ask) return ASK;
+        Accounts.U u = Accounts.current(c);
+        if (u != null && u.fresh() && u.h5 >= 0) return u.h5 < 50 ? 0xFFFFE14D : u.h5 < 80 ? 0xFFFF9A1F : u.h5 < 95 ? 0xFFFF4D2E : 0xFFB15CFF;
+        return DONE[level(c)];
+    }
+
+    /** Pet looks tired (dimmer, slow) when the 5-hour window is nearly used up. */
+    static boolean tired(Context c) {
+        Accounts.U u = Accounts.current(c);
+        return u != null && u.fresh() && u.h5 >= 95;
+    }
 
     static void bump(Context c, Ev e) {
-        SharedPreferences p = Prefs.get(c);
-        int n = count(c) + 1;
-        String line = new SimpleDateFormat("HH:mm", Locale.ROOT).format(new Date(e.at)) + "\t" + e.label()
-            + (Ev.INPUT.equals(e.state) ? " (needs you)" : "") + "\t" + (e.text.length() > 160 ? e.text.substring(0, 160) + "…" : e.text).replace('\n', ' ');
-        List<String> h = history(c);
-        h.add(0, line);
-        while (h.size() > 25) h.remove(h.size() - 1);
-        p.edit().putString("u_day", today()).putInt("u_n", n).putLong("u_last", e.at).putString("u_hist", String.join("\n", h)).apply();
+        Prefs.get(c).edit().putString("u_day", today()).putInt("u_n", count(c) + 1).putLong("u_last", e.at).remove("u_hist").apply();
     }
 
     static long last(Context c) { return Prefs.get(c).getLong("u_last", 0); }
-
-    static List<String> history(Context c) {
-        List<String> out = new ArrayList<>();
-        String s = Prefs.get(c).getString("u_hist", "");
-        if (!s.isEmpty()) for (String l : s.split("\n")) out.add(l);
-        return out;
-    }
 
     private Usage() {}
 }

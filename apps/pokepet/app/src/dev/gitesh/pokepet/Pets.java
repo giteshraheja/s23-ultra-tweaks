@@ -10,13 +10,28 @@ final class Pets {
     static final int[] DEX = {
         25, 150, 151, 493, 144, 145, 146, 243, 244, 245, 249, 250, 251, 382, 383, 384, 385, 386,
         483, 484, 487, 491, 643, 644, 646, 716, 717, 718, 791, 792, 800, 888, 889, 890, 1007, 1008,
-        6, 94, 133, 143, 448, 658, 778, 1, 4, 7, 39, 54, 197
+        6, 94, 133, 143, 448, 658, 778, 1, 4, 7, 39, 54, 197,
+        172, 26, 2, 3, 5, 8, 9, 40, 55, 92, 93, 447, 656, 657, 446, 789, 790
     };
     static final String[] NAME = {
         "Pikachu", "Mewtwo", "Mew", "Arceus", "Articuno", "Zapdos", "Moltres", "Raikou", "Entei", "Suicune", "Lugia", "Ho-Oh", "Celebi", "Kyogre", "Groudon", "Rayquaza", "Jirachi", "Deoxys",
         "Dialga", "Palkia", "Giratina", "Darkrai", "Reshiram", "Zekrom", "Kyurem", "Xerneas", "Yveltal", "Zygarde", "Solgaleo", "Lunala", "Necrozma", "Zacian", "Zamazenta", "Eternatus", "Koraidon", "Miraidon",
-        "Charizard", "Gengar", "Eevee", "Snorlax", "Lucario", "Greninja", "Mimikyu", "Bulbasaur", "Charmander", "Squirtle", "Jigglypuff", "Psyduck", "Umbreon"
+        "Charizard", "Gengar", "Eevee", "Snorlax", "Lucario", "Greninja", "Mimikyu", "Bulbasaur", "Charmander", "Squirtle", "Jigglypuff", "Psyduck", "Umbreon",
+        "Pichu", "Raichu", "Ivysaur", "Venusaur", "Charmeleon", "Wartortle", "Blastoise", "Wigglytuff", "Golduck", "Gastly", "Haunter", "Riolu", "Froakie", "Frogadier", "Munchlax", "Cosmog", "Cosmoem"
     };
+
+    /** Evolution with use: {from, to}. */
+    private static final int[][] EVO = {
+        {172, 25}, {25, 26}, {1, 2}, {2, 3}, {4, 5}, {5, 6}, {7, 8}, {8, 9}, {39, 40}, {54, 55}, {92, 93}, {93, 94},
+        {447, 448}, {656, 657}, {657, 658}, {446, 143}, {133, 197}, {789, 790}, {790, 791}
+    };
+    static final int EVO_XP = 100;
+
+    /** Next form, or 0 if this one does not evolve. */
+    static int next(int dex) {
+        for (int[] e : EVO) if (e[0] == dex) return e[1];
+        return 0;
+    }
 
     static int count() { return DEX.length; }
 
@@ -55,6 +70,22 @@ final class Pets {
             else return null;
             return ImageDecoder.decodeDrawable(src, (dec, info, s) -> dec.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE));
         } catch (Exception e) { return null; }
+    }
+
+    static String cryUrl(int dex) { return "https://raw.githubusercontent.com/PokeAPI/cries/main/cries/pokemon/latest/" + dex + ".ogg"; }
+
+    static File cryFile(Context c, int dex) { return new File(new File(c.getFilesDir(), "cries"), dex + ".ogg"); }
+
+    static boolean cryBundled(Context c, int dex) {
+        try { c.getAssets().open("cries/" + dex + ".ogg").close(); return true; } catch (Exception e) { return false; }
+    }
+
+    /** Download sprite (and cry) for a dex number not bundled; blocking, call off the main thread. */
+    static boolean fetch(Context c, int dex, boolean shiny) {
+        boolean ok = downloaded(c, dex, shiny).length() > 0 || (!shiny && bundled(c, dex));
+        if (!ok) for (String u : urls(dex, shiny)) if (Net.get(u, downloaded(c, dex, shiny))) { ok = true; break; }
+        if (!cryBundled(c, dex) && cryFile(c, dex).length() == 0) Net.get(cryUrl(dex), cryFile(c, dex));
+        return ok;
     }
 
     /** Animated Showdown GIF first, still HOME render as fallback (newest Pokémon have no GIF). */
