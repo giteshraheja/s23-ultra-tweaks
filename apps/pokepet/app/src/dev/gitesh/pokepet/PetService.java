@@ -26,6 +26,7 @@ public class PetService extends NotificationListenerService implements SharedPre
     private long lastCc;
     private String lastSig;
     private final Map<String, Long> workStart = new HashMap<>();
+    private final Map<String, Long> lastLoud = new HashMap<>();
 
     @Override public void onListenerConnected() {
         inst = this;
@@ -99,10 +100,14 @@ public class PetService extends NotificationListenerService implements SharedPre
         boolean night = Prefs.quietNow(this);
         boolean quiet = e.ask == null && p.getBoolean(Prefs.QUIET, true) && looking(e);
         int dex = p.getInt(Prefs.DEX, 25);
-        if (ov != null) ov.react(e, quiet, night);
+        long now = System.currentTimeMillis();
+        Long prev = lastLoud.get(e.sid);
+        boolean gentle = !e.hasChoice() && !e.failed() && prev != null && now - prev < 120_000;   // bursts (loops, pings)
+        if (!quiet && !gentle && !night) lastLoud.put(e.sid, now);
+        if (ov != null) ov.react(e, quiet, night, gentle);
         if (!quiet) {
             Chip.post(this, e, Pets.load(this, dex, p.getBoolean(Prefs.SHINY, false)));
-            if (!night && !e.failed()) Cry.play(this, dex);
+            if (!night && !gentle && !e.failed()) Cry.play(this, dex);
         }
         if (Ev.DONE.equals(e.state)) gainXp(dex);
     }

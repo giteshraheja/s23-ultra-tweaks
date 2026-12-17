@@ -10,18 +10,24 @@ Claude finishes or needs you, like the Codex pet, on Android. Root optional but 
 | Claude Duet | notification listener (`com.anthropic.aibo`) |
 
 What it does
-- Drag anywhere; release and it snaps to the nearest edge. Swipe it toward an edge (or drag it past) and it tucks away, peeking.
-  Tap a tucked pet to bring it out. Long-press = settings. "Call pet" launcher icon and the Quick Settings tile bring it back.
-- Reply: the pet peeks out, plays its animation, a thunderbolt bursts around it, a bubble shows the first lines, and a
-  Live Update chip shows the first letters in the status bar (Samsung: Developer options > Live notifications for all apps).
-  Tap the pet or bubble to open the reply in its app.
-- Needs permission (Claude Code): when you are not looking at Termux/Claude, a pop-up and the bubble show **Yes / No**
-  (and "In terminal"). Open Termux or Claude and the question moves back to the normal dialog. Times out after ~10 min.
-- Bolt colour = today's charge: yellow, gold (5 replies), orange (20), electric blue (50); red for questions. The pet
-  dims after 30 quiet minutes. Settings shows today's count and reply history.
-- Quiet while Termux / Claude is already in front (just a hop). Hidden in landscape. TalkBack actions: open, Yes, No, tuck, settings.
+- Drag anywhere; it snaps to the nearest edge. Swipe toward an edge to tuck it away (peeking); drag it down onto the ✕ to hide it.
+  One launcher icon: opens settings; long-press it for "Call pet". The Quick Settings tile also calls / tucks the pet.
+- Reply: the pet peeks out, animates, a thunderbolt bursts around it and a speech bubble (light/dark, type-coloured accent,
+  tail pointing at the pet) shows the first lines. A Live Update chip shows the first letters in the status bar.
+  Tap the pet = open the Claude app (then Duet, then Termux). Tap the bubble = the whole reply (markdown, Copy, Reply).
+- Several sessions: the pet shows a number; tap for the list. Working: a running timer chip ("Claude Code · htm is working",
+  with plan usage). Bursts from the same session within 2 minutes stay gentle (bubble only, no bolt/buzz/sound).
+- Needs permission (Claude Code, when you are not in Termux/Claude): pop-up Yes · No · Reply, bubble Yes · Always · No.
+  Reply = "No, do this instead" passed to Claude. Opening Termux/Claude hands the question back to the terminal.
+- Typed replies: Claude app / Duet use their own inline reply; Claude Code replies are copied and the Claude app opens (paste).
+- Errors / usage limit: the pet faints (grey, lying down) until the next prompt.
+- Plan usage per Claude account from the Claude Code status line (5-hour and weekly bars in settings, one card per account).
+  The bolt colour follows the 5-hour usage (yellow < 50 %, orange < 80 %, red < 95 %, purple); warnings at 80 % and 95 %.
+- Quiet hours (pet naps, no bubble/sound/chip; questions still show), evolution every 100 replies (Pichu → Pikachu → Raichu,
+  Cosmog → … → Solgaleo), optional Pokémon cry (ringer on only), TalkBack actions (read, open, Yes/Always/No, tuck, settings).
 
-Battery: no foreground service, no timers. The notification listener keeps the process alive; the sprite animates only
+Battery: no foreground service, no timers. The status line hook uses bash builtins only (~37 ms per refresh) and
+broadcasts only when the numbers change. The notification listener keeps the process alive; the sprite animates only
 while reacting (~3.6 s). Measured idle: 1-3 CPU ticks per minute. Hook cost: ~0.1 s per event (`su -c am`; Termux's own
 `am` takes 6 s and is only the fallback).
 
@@ -29,5 +35,6 @@ Build: `bash build.sh` (Termux: javac, d8, aapt, apksigner). Sprites come from [
 (Showdown GIFs, HOME renders as fallback) at build time and are not committed; Pokémon art © Nintendo / Game Freak / The Pokémon Company.
 Personal fan project, not affiliated.
 
-Hooks: `pokepet-hook install` / `uninstall` (edits `~/.claude/settings.json`, backup in `settings.json.pokepet.bak`),
+Hooks: `pokepet-hook install` / `uninstall` (Stop, StopFailure, Notification, UserPromptSubmit, PermissionRequest and,
+if you have none, the statusLine; edits `~/.claude/settings.json`, backup in `settings.json.pokepet.bak`),
 `pokepet-hook test "text"`.

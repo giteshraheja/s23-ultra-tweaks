@@ -4,7 +4,6 @@
 #                                     pokepet-hook test [text]
 CMP=dev.gitesh.pokepet/.EventReceiver
 SETTINGS=${CLAUDE_SETTINGS:-$HOME/.claude/settings.json}
-SELF=$(readlink -f "$0")
 ANS=/data/data/dev.gitesh.pokepet/files/ans
 MARK=${TMPDIR:-/data/data/com.termux/files/usr/tmp}/pokepet-asking
 
@@ -99,26 +98,30 @@ case "$1" in
                 '{hookSpecificOutput:{hookEventName:"PermissionRequest",decision:{behavior:"deny",message:(if $m == "" then "Denied from the phone (PokePet)." else $m end)}}}' ;;
       *)      send cancel "" "" "$id" ;;          # terminal / looking / timeout: normal dialog
     esac ;;
-  status) # statusLine: print a short usage line; tell PokéPet only when the numbers change (cheap)
-    in=$(cat)
-    [ -s "${TMPDIR:-/tmp}/pokepet-status-sample.json" ] || printf '%s' "$in" | jq '{rate_limits, model: .model.display_name}' > "${TMPDIR:-/tmp}/pokepet-status-sample.json" 2>/dev/null
-    read -r h5 d7 r5 r7 <<<"$(j '.rate_limits | [ (.five_hour.used_percentage // .five_hour.utilization // -1), (.seven_day.used_percentage // .seven_day.utilization // -1),
-        (.five_hour.resets_at // 0), (.seven_day.resets_at // 0) ] | map(if type == "string" then (try (sub("\\..*";"") + "Z" | fromdateiso8601) catch 0) else . end) | map(floor? // 0) | @tsv')"
-    h5=${h5:--1}; d7=${d7:--1}
-    line="⚡"
-    [ "$h5" -ge 0 ] 2>/dev/null && line="$line 5h ${h5}%"
-    [ "$d7" -ge 0 ] 2>/dev/null && line="$line · wk ${d7}%"
-    [ "$line" = "⚡" ] && line="⚡ PokéPet"
+  status) # statusLine: runs on every screen refresh, so bash builtins only; PokéPet hears only changes
+    IFS= read -r -d '' in
+    h5=-1; d7=-1; r5=0; r7=0
+    re5='"five_hour"[^}]*"used_percentage":[[:space:]]*([0-9]+)'; [[ $in =~ $re5 ]] && h5=${BASH_REMATCH[1]}
+    re7='"seven_day"[^}]*"used_percentage":[[:space:]]*([0-9]+)'; [[ $in =~ $re7 ]] && d7=${BASH_REMATCH[1]}
+    rr5='"five_hour"[^}]*"resets_at":[[:space:]]*([0-9]+)'; [[ $in =~ $rr5 ]] && r5=${BASH_REMATCH[1]}
+    rr7='"seven_day"[^}]*"resets_at":[[:space:]]*([0-9]+)'; [[ $in =~ $rr7 ]] && r7=${BASH_REMATCH[1]}
+    line="⚡"; (( h5 >= 0 )) && line+=" 5h ${h5}%"; (( d7 >= 0 )) && line+=" · wk ${d7}%"
+    [[ $line == "⚡" ]] && line="⚡ PokéPet"
     printf '%s\n' "$line"
-    a=$(acct); key="$a|$h5|$d7"; c=${TMPDIR:-/tmp}/pokepet-usage
-    if [ "$h5" -ge 0 ] 2>/dev/null && [ "$(cat "$c" 2>/dev/null)" != "$key" ]; then
-      printf '%s' "$key" > "$c"
-      (su -c "am broadcast -n $CMP -a dev.gitesh.pokepet.EVENT --es state usage --es src cc --es acct64 '$(printf '%s' "$a" | base64 -w0)' --ei h5 $h5 --ei d7 ${d7} --el r5 ${r5:-0} --el r7 ${r7:-0}" </dev/null >/dev/null 2>&1 &)
-    fi ;;
+    (( h5 < 0 )) && exit 0
+    T=${TMPDIR:-/tmp}; f=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json; [[ -f $f ]] || f=$HOME/.claude.json
+    [[ -s $T/pokepet-acct && ! $f -nt $T/pokepet-acct ]] || acct >/dev/null
+    a=""; [[ -s $T/pokepet-acct ]] && IFS= read -r a < "$T/pokepet-acct"
+    key="$a|$h5|$d7"; old=""; [[ -f $T/pokepet-usage ]] && IFS= read -r old < "$T/pokepet-usage"
+    [[ $key == "$old" ]] && exit 0
+    printf '%s' "$key" > "$T/pokepet-usage"
+    (su -c "am broadcast -n $CMP -a dev.gitesh.pokepet.EVENT --es state usage --es src cc --es acct64 '$(printf '%s' "$a" | base64 -w0)' --ei h5 $h5 --ei d7 $d7 --el r5 $r5 --el r7 $r7" </dev/null >/dev/null 2>&1 &)
+    exit 0 ;;
   test)
     in='{}'
     send done "${2:-Pika! This is a test reply from Claude Code.}" test ;;
   install|uninstall)
+    SELF=$(readlink -f "$0")
     [ -f "$SETTINGS" ] || echo '{}' > "$SETTINGS"
     cp "$SETTINGS" "$SETTINGS.pokepet.bak"
     tmp=$(mktemp)

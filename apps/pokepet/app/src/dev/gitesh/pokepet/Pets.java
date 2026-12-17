@@ -27,6 +27,27 @@ final class Pets {
     };
     static final int EVO_XP = 100;
 
+    /** Type colour for the bubble accent. */
+    static int accent(int dex) {
+        int[][] t = {
+            {0xFFF7D02C, 25, 26, 172, 145, 243, 644, 1008},                                   // electric
+            {0xFFF95587, 150, 151, 385, 386, 791, 792, 800, 789, 790},                         // psychic
+            {0xFFEE8130, 4, 5, 6, 146, 244, 250, 383, 643},                                     // fire
+            {0xFF6390F0, 7, 8, 9, 54, 55, 245, 249, 382, 484, 656, 657, 658},                   // water
+            {0xFF735797, 92, 93, 94, 487, 778},                                                 // ghost
+            {0xFF6F35FC, 384, 483, 646, 718, 890, 1007},                                        // dragon
+            {0xFF7AC74C, 1, 2, 3, 251},                                                         // grass
+            {0xFF96D9D6, 144},                                                                  // ice
+            {0xFFC22E28, 447, 448},                                                             // fighting
+            {0xFFD685AD, 716, 39, 40},                                                          // fairy
+            {0xFF705746, 491, 197, 717},                                                        // dark
+            {0xFFB7B7CE, 888, 889},                                                             // steel
+            {0xFFC6A86B, 493, 133, 143, 446}                                                    // normal (Arceus gold)
+        };
+        for (int[] g : t) for (int i = 1; i < g.length; i++) if (g[i] == dex) return g[0];
+        return 0xFFFFCB05;
+    }
+
     /** Next form, or 0 if this one does not evolve. */
     static int next(int dex) {
         for (int[] e : EVO) if (e[0] == dex) return e[1];

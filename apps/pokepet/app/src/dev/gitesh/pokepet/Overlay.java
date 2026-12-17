@@ -56,7 +56,10 @@ final class Overlay {
 
     private FrameLayout root;
     private ImageView img;
-    private TextView badge, bubbleText;
+    private TextView badge, headTv, timeTv, bodyTv;
+    private BubbleBg bbg;
+    private boolean dark;
+    private int fgCol, subCol;
     private LinearLayout bubble, choices, rows;
     private Bolt bolt;
     private TextView trash;
@@ -64,6 +67,7 @@ final class Overlay {
     private boolean trashOn, overTrash;
     private Drawable sprite;
     private ValueAnimator anim;
+    private boolean bubbleAttached;
     private boolean attached, bubbleOn, boltOn, tucked, right, peeking, fainted;
     private float yf;
     private int S, W, H;
@@ -119,36 +123,47 @@ final class Overlay {
 
         bubble = new LinearLayout(ctx);
         bubble.setOrientation(LinearLayout.VERTICAL);
-        bubble.setPadding(dp(12), dp(8), dp(12), dp(8));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xF7FFFFFF);
-        bg.setCornerRadius(dp(16));
-        bg.setStroke(dp(1.5f), 0xFFFFCB05);
-        bubble.setBackground(bg);
-        bubble.setElevation(dp(4));
+        bbg = new BubbleBg(d);
+        bubble.setBackground(bbg);
+        bubble.setLayerType(View.LAYER_TYPE_SOFTWARE, null);           // shadow layer on the path
         bubble.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        bubbleText = new TextView(ctx);
-        bubbleText.setTextSize(13);
-        bubbleText.setTextColor(0xFF1B1B1F);
-        bubbleText.setMaxLines(3);
-        bubbleText.setEllipsize(TextUtils.TruncateAt.END);
-        bubbleText.setMaxWidth(dp(250));
-        bubbleText.setOnClickListener(v -> { if (shown != null) read(shown); });
-        bubble.addView(bubbleText);
+        bubble.setOnClickListener(v -> { if (shown != null) read(shown); });
+        LinearLayout head = new LinearLayout(ctx);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        headTv = new TextView(ctx);
+        headTv.setTextSize(12);
+        headTv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        headTv.setLetterSpacing(0.02f);
+        headTv.setSingleLine(true);
+        headTv.setEllipsize(TextUtils.TruncateAt.END);
+        head.addView(headTv, new LinearLayout.LayoutParams(0, -2, 1));
+        timeTv = new TextView(ctx);
+        timeTv.setTextSize(11);
+        timeTv.setPadding(dp(8), 0, 0, 0);
+        head.addView(timeTv);
+        bubble.addView(head, new LinearLayout.LayoutParams(dp(236), -2));
+        bodyTv = new TextView(ctx);
+        bodyTv.setTextSize(14);
+        bodyTv.setLineSpacing(0, 1.12f);
+        bodyTv.setMaxLines(3);
+        bodyTv.setEllipsize(TextUtils.TruncateAt.END);
+        bodyTv.setPadding(0, dp(3), 0, 0);
+        bubble.addView(bodyTv, new LinearLayout.LayoutParams(dp(236), -2));
         rows = new LinearLayout(ctx);
         rows.setOrientation(LinearLayout.VERTICAL);
         rows.setVisibility(View.GONE);
-        bubble.addView(rows);
+        bubble.addView(rows, new LinearLayout.LayoutParams(dp(236), -2));
         choices = new LinearLayout(ctx);
         choices.setOrientation(LinearLayout.HORIZONTAL);
         choices.setVisibility(View.GONE);
-        bubble.addView(choices);
+        bubble.addView(choices, new LinearLayout.LayoutParams(dp(236), -2));
         bp = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, 0, "PokePet bubble");
 
         bolt = new Bolt(ctx);
         bolt.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         int fs = Math.round(S * 2.4f);
         fp = params(fs, fs, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, "PokePet bolt");
+        themeBubble();
         trash = new TextView(ctx);
         trash.setText("✕");
         trash.setTextSize(26);
@@ -270,6 +285,8 @@ final class Overlay {
 
     void detach() {
         hideBubble();
+        bubble.animate().cancel();
+        if (bubbleAttached) { try { wm.removeViewImmediate(bubble); } catch (Throwable ignored) {} bubbleAttached = false; }
         hideBolt();
         hideTrash();
         if (anim != null) anim.cancel();
@@ -358,7 +375,7 @@ final class Overlay {
         if (!attached) return;
         if (tucked) setTucked(false);
         play(2000);
-        if (!unread.isEmpty()) showList(); else showBubble(Pets.cry(p.getInt(Prefs.DEX, 25)), null, 1600);
+        if (!unread.isEmpty()) showList(); else showBubble(Pets.name(p.getInt(Prefs.DEX, 25)), Pets.cry(p.getInt(Prefs.DEX, 25)), null, 1600);
     }
 
     // ---- reactions ----
@@ -442,7 +459,10 @@ final class Overlay {
      * quiet = the user is already looking at the source app: just a hop.
      * night = quiet hours: badge only (questions still show their Yes / No).
      */
-    void react(Ev ev, boolean quiet, boolean night) {
+    void react(Ev ev, boolean quiet, boolean night) { react(ev, quiet, night, false); }
+
+    /** gentle = another reply from the same session within 2 minutes: update the bubble, no bolt / buzz. */
+    void react(Ev ev, boolean quiet, boolean night, boolean gentle) {
         if (!attached) return;
         working.removeIf(x -> x.sid.equals(ev.sid));
         if (quiet) {
@@ -462,6 +482,7 @@ final class Overlay {
         if (night && !ev.hasChoice()) { restAlpha(true); return; }
         if (tucked) { peeking = true; slideTo(visX(), null); }
         else restAlpha(true);
+        if (gentle) { showEvent(ev); return; }
         if (!ev.failed()) {
             play(3600);
             int col = ev.needsYou() ? Usage.ASK : Usage.color(ctx, false);
@@ -472,14 +493,10 @@ final class Overlay {
     }
 
     private void showEvent(Ev ev) {
-        SpannableStringBuilder sb = new SpannableStringBuilder();
-        sb.append(ev.label()).append(ev.verb());
-        if (unread.size() > 1) sb.append("  (+").append(String.valueOf(unread.size() - 1)).append(")");
-        sb.setSpan(new StyleSpan(Typeface.BOLD), 0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        String head = ev.label() + ev.verb() + (unread.size() > 1 ? "  +" + (unread.size() - 1) : "");
         String body = ev.text.isEmpty() ? (ev.needsYou() ? "Waiting for your answer" : "Reply ready") : ev.text;
-        sb.append("\n").append(body);
         long ms = ev.hasChoice() ? 10 * 60_000L : p.getInt(Prefs.BUBBLE_SEC, 8) * 1000L;
-        showBubble(sb, ev, ms);
+        showBubble(head, body, ev, ms);
     }
 
     /** Plan usage warning: peek, bolt in the usage colour, bubble; not an unread reply. */
@@ -488,10 +505,7 @@ final class Overlay {
         if (tucked) { peeking = true; slideTo(visX(), null); }
         play(2500);
         h.postDelayed(() -> thunder(Usage.color(ctx, false), 2), tucked ? 260 : 0);
-        SpannableStringBuilder sb = new SpannableStringBuilder("Plan usage");
-        sb.setSpan(new StyleSpan(Typeface.BOLD), 0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        sb.append("\n").append(ev.text);
-        showBubble(sb, null, 9000);
+        showBubble("Plan usage", ev.text, null, 9000);
         restAlpha(true);
     }
 
@@ -539,25 +553,27 @@ final class Overlay {
         badge.setVisibility(View.VISIBLE);
     }
 
-    private Button choice(String label, int bg, int fg, View.OnClickListener l) {
+    /** Tonal pill button; all buttons in the row share the width equally. */
+    private Button choice(String label, int color, View.OnClickListener l) {
         Button b = new Button(ctx);
         b.setText(label);
         b.setAllCaps(false);
         b.setTextSize(14);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setTextColor(fg);
+        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        b.setTextColor(dark ? blend(color, 0xFFFFFFFF, 0.35f) : blend(color, 0xFF000000, 0.2f));
         GradientDrawable g = new GradientDrawable();
-        g.setColor(bg);
+        g.setColor((color & 0x00FFFFFF) | (dark ? 0x40000000 : 0x24000000));
         g.setCornerRadius(dp(24));
         b.setBackground(g);
-        b.setMinWidth(dp(56));
-        b.setMinimumWidth(dp(56));
-        b.setMinHeight(dp(48));
-        b.setMinimumHeight(dp(48));
-        b.setPadding(dp(12), 0, dp(12), 0);
+        b.setStateListAnimator(null);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(dp(44));
+        b.setMinimumHeight(dp(44));
+        b.setPadding(dp(6), 0, dp(6), 0);
         b.setOnClickListener(l);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(48));
-        lp.setMargins(0, dp(8), dp(6), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1);
+        lp.setMargins(dp(3), dp(10), dp(3), 0);
         b.setLayoutParams(lp);
         return b;
     }
@@ -567,15 +583,15 @@ final class Overlay {
         if (ev == null || !ev.hasChoice()) { choices.setVisibility(View.GONE); return; }
         if (ev.ask != null) {
             final String id = ev.ask;
-            choices.addView(choice("Yes", 0xFF2F9E44, Color.WHITE, v -> Answer.send(ctx, id, "allow")));
-            if (ev.always) choices.addView(choice("Always", 0xFF1971C2, Color.WHITE, v -> Answer.send(ctx, id, "always")));
-            choices.addView(choice("No", 0xFFE03131, Color.WHITE, v -> Answer.send(ctx, id, "deny")));
+            choices.addView(choice("Yes", 0xFF2F9E44, v -> Answer.send(ctx, id, "allow")));
+            if (ev.always) choices.addView(choice("Always", 0xFF1971C2, v -> Answer.send(ctx, id, "always")));
+            choices.addView(choice("No", 0xFFE03131, v -> Answer.send(ctx, id, "deny")));
         } else {
             int k = 0;
             for (Notification.Action a : ev.actions) {
                 if (a.getRemoteInputs() != null || a.actionIntent == null || k++ >= 3) continue;
                 final PendingIntent pi = a.actionIntent;
-                choices.addView(choice(String.valueOf(a.title), 0xFFFFCB05, 0xFF1B1B1F, v -> { sendPi(pi); markRead(ev); }));
+                choices.addView(choice(String.valueOf(a.title), Pets.accent(p.getInt(Prefs.DEX, 25)), v -> { sendPi(pi); markRead(ev); }));
             }
         }
         choices.setVisibility(choices.getChildCount() > 0 ? View.VISIBLE : View.GONE);
@@ -583,6 +599,7 @@ final class Overlay {
 
     /** Several sessions waiting: one row each (tap = read it). */
     private void showList() {
+        themeBubble();
         rows.removeAllViews();
         List<Ev> all = new ArrayList<>(unread.values());
         for (int i = all.size() - 1; i >= 0 && rows.getChildCount() < 5; i--) {
@@ -593,50 +610,92 @@ final class Overlay {
             sb.append("\n").append(e.text.isEmpty() ? "Reply ready" : e.text);
             t.setText(sb);
             t.setTextSize(13);
-            t.setTextColor(0xFF1B1B1F);
+            t.setTextColor(fgCol);
             t.setMaxLines(2);
             t.setEllipsize(TextUtils.TruncateAt.END);
-            t.setMaxWidth(dp(250));
             t.setMinHeight(dp(48));
+            t.setGravity(Gravity.CENTER_VERTICAL);
             t.setPadding(0, dp(6), 0, dp(6));
             t.setOnClickListener(v -> read(e));
             rows.addView(t);
         }
-        SpannableStringBuilder head = new SpannableStringBuilder(unread.size() + " sessions waiting");
-        head.setSpan(new StyleSpan(Typeface.BOLD), 0, head.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        showBubble(head, null, 12_000);
+        showBubble(unread.size() + " sessions waiting", "", null, 12_000);
         rows.setVisibility(View.VISIBLE);
         placeBubble();
     }
 
-    private void showBubble(CharSequence text, Ev ev, long ms) {
+    /** Colours follow the phone's light/dark mode; the accent follows the Pokémon's type. */
+    private void themeBubble() {
+        dark = (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        int accent = Pets.accent(p.getInt(Prefs.DEX, 25));
+        fgCol = dark ? 0xFFEDEDF2 : 0xFF1B1B1F;
+        subCol = dark ? 0xFF9C9CA6 : 0xFF6B6B74;
+        bbg.style(dark ? 0xF2232429 : 0xF8FFFFFF, accent, dark);
+        headTv.setTextColor(dark ? accent : blend(accent, 0xFF000000, 0.45f));
+        timeTv.setTextColor(subCol);
+        bodyTv.setTextColor(fgCol);
+    }
+
+    private static int blend(int a, int b, float f) {
+        int r = (int) (((a >> 16) & 255) * (1 - f) + ((b >> 16) & 255) * f), g = (int) (((a >> 8) & 255) * (1 - f) + ((b >> 8) & 255) * f),
+            bl = (int) ((a & 255) * (1 - f) + (b & 255) * f);
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
+    }
+
+    private void showBubble(CharSequence head, CharSequence body, Ev ev, long ms) {
         shown = ev;
-        bubbleText.setText(text);
+        themeBubble();
+        headTv.setText(head);
+        timeTv.setText(ev == null ? "" : android.text.format.DateFormat.getTimeFormat(ctx).format(new java.util.Date(ev.at)));
+        bodyTv.setText(body);
+        bodyTv.setVisibility(body == null || body.length() == 0 ? View.GONE : View.VISIBLE);
         rows.setVisibility(View.GONE);
         fillChoices(ev);
-        if (!bubbleOn) {
+        bubble.animate().cancel();
+        if (!bubbleAttached) {
             placeBubble();
-            try { wm.addView(bubble, bp); bubbleOn = true; } catch (Throwable ignored) {}
-        } else placeBubble();
+            try {
+                wm.addView(bubble, bp);
+                bubbleAttached = true;
+                bubbleOn = true;
+                bubble.setAlpha(0f);
+                bubble.setScaleX(0.9f);
+                bubble.setScaleY(0.9f);
+                bubble.post(() -> {
+                    bubble.setPivotX(right ? bubble.getWidth() : 0);
+                    bubble.setPivotY(bubble.getHeight() / 2f);
+                    bubble.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(190).setInterpolator(new DecelerateInterpolator()).start();
+                });
+            } catch (Throwable ignored) {}
+        } else { bubbleOn = true; bubble.setAlpha(1f); bubble.setScaleX(1f); bubble.setScaleY(1f); placeBubble(); }
         h.removeCallbacks(bubbleOff);
         h.postDelayed(bubbleOff, ms);
     }
 
     private void placeBubble() {
         measureScreen();
-        bubble.measure(View.MeasureSpec.makeMeasureSpec(dp(274), View.MeasureSpec.AT_MOST), View.MeasureSpec.UNSPECIFIED);
+        int pad = Math.round(bbg.shadow()), tail = Math.round(bbg.tail()), in = dp(14);
+        bubble.setPadding(pad + in + (right ? 0 : tail), pad + dp(10), pad + in + (right ? tail : 0), pad + dp(11));
+        bubble.measure(View.MeasureSpec.makeMeasureSpec(W, View.MeasureSpec.AT_MOST), View.MeasureSpec.UNSPECIFIED);
         int bw = bubble.getMeasuredWidth(), bh = bubble.getMeasuredHeight();
         int px = visX();
-        bp.x = right ? px - bw - dp(4) : px + S + dp(4);
-        bp.y = Math.max(dp(30), Math.min(H - bh - dp(60), pp.y + S / 2 - bh / 2));
-        if (bubbleOn) try { wm.updateViewLayout(bubble, bp); } catch (Throwable ignored) {}
+        bp.x = right ? px - bw + pad - dp(2) : px + S - pad + dp(2);
+        int want = pp.y + S / 2 - bh / 2;
+        bp.y = Math.max(dp(30) - pad, Math.min(H - bh - dp(48), want));
+        bbg.tail(right, pp.y + S / 2f - bp.y);                       // tail points at the pet even when clamped
+        if (bubbleAttached) try { wm.updateViewLayout(bubble, bp); } catch (Throwable ignored) {}
     }
 
     void hideBubble() {
         h.removeCallbacks(bubbleOff);
-        if (bubbleOn) try { wm.removeViewImmediate(bubble); } catch (Throwable ignored) {}
-        bubbleOn = false;
         shown = null;
+        if (!bubbleOn) return;
+        bubbleOn = false;
+        final View v = bubble;
+        v.animate().cancel();
+        v.animate().alpha(0f).scaleX(0.95f).scaleY(0.95f).setDuration(140).withEndAction(() -> {
+            if (!bubbleOn && bubbleAttached) { try { wm.removeViewImmediate(v); } catch (Throwable ignored) {} bubbleAttached = false; }
+        }).start();
     }
 
     private boolean sendPi(PendingIntent pi) {
@@ -674,12 +733,12 @@ final class Overlay {
         h.postDelayed(() -> {
             if (!attached) { commit.run(); return; }
             if (tucked) { peeking = true; slideTo(visX(), null); }
-            showBubble("What? " + Pets.name(from) + " is evolving!", null, 2600);
+            showBubble("Evolution", "What? " + Pets.name(from) + " is evolving!", null, 2600);
             thunder(0xFFFFFFFF, 5);
             h.postDelayed(() -> {
                 commit.run();
                 play(3000);
-                showBubble("Congratulations! " + Pets.name(from) + " evolved into " + Pets.name(to) + "!", null, 4500);
+                showBubble("Evolution", "Congratulations! " + Pets.name(from) + " evolved into " + Pets.name(to) + "!", null, 4500);
             }, 2200);
         }, 4200);
     }
@@ -696,7 +755,7 @@ final class Overlay {
         if (fainted) { setFaint(false); return; }
         play(2400);
         Cry.play(ctx, p.getInt(Prefs.DEX, 25));
-        showBubble(Pets.cry(p.getInt(Prefs.DEX, 25)), null, 1800);
+        showBubble(Pets.name(p.getInt(Prefs.DEX, 25)), Pets.cry(p.getInt(Prefs.DEX, 25)), null, 1800);
     }
 
     private void openSettings() {
