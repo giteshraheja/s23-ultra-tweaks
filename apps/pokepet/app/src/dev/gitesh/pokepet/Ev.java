@@ -24,6 +24,8 @@ final class Ev {
     long durMs;
     /** Claude asks a question: its answer options (tap one = the answer). */
     String[] options;
+    /** What Claude changed in this turn, e.g. "3 files · +120 −40". */
+    String change;
 
     static String dur(long ms) {
         long s = ms / 1000;
@@ -74,6 +76,7 @@ final class Ev {
             case "research": base = "Research"; break;
             case "dispatch": base = "Dispatch"; break;
             case "usage": base = "Plan usage"; break;
+            case "ctx": base = "Context window"; break;
             default: base = "Claude";
         }
         if (showAcct && acct != null && !acct.isEmpty()) base += " · " + (acct.length() > 14 ? acct.substring(0, 14) : acct);

@@ -20,7 +20,19 @@ public class EventReceiver extends BroadcastReceiver {
         String acct = null;
         String a64 = i.getStringExtra("acct64");
         if (a64 != null) try { acct = new String(Base64.decode(a64, Base64.DEFAULT), "UTF-8").trim(); } catch (Exception ignored) {}
-        if ("usage".equals(i.getStringExtra("state"))) {     // status line: plan usage changed
+        String st0 = i.getStringExtra("state");
+        if ("step".equals(st0) || "ctx".equals(st0)) {           // live step line / context nearly full
+            String sid0 = i.getStringExtra("sid");
+            String t = null;
+            String b0 = i.getStringExtra("b64");
+            if (b0 != null) try { t = new String(Base64.decode(b0, Base64.DEFAULT), "UTF-8"); } catch (Exception ignored) {}
+            if (PetService.inst != null && sid0 != null) {
+                if ("step".equals(st0)) PetService.inst.step(sid0, t);
+                else PetService.inst.contextFull(sid0, i.getIntExtra("ctx", 85));
+            }
+            return;
+        }
+        if ("usage".equals(st0)) {     // status line: plan usage changed
             Accounts.update(c, acct, i.getIntExtra("h5", -1), i.getIntExtra("d7", -1), i.getLongExtra("r5", 0), i.getLongExtra("r7", 0));
             if (PetService.inst != null) PetService.inst.usageChanged();
             return;
@@ -38,6 +50,8 @@ public class EventReceiver extends BroadcastReceiver {
         Ev e = new Ev(state, src, i.getStringExtra("title"), text, pkg, null, "hook", sid == null ? null : "cc:" + sid, System.currentTimeMillis());
         e.ask = askId;
         e.acct = acct;
+        String c64 = i.getStringExtra("chg64");
+        if (c64 != null) try { e.change = new String(Base64.decode(c64, Base64.DEFAULT), "UTF-8"); } catch (Exception ignored) {}
         e.always = askId != null && i.getBooleanExtra("always", false);
         String o64 = i.getStringExtra("opts64");
         if (askId != null && o64 != null) try {

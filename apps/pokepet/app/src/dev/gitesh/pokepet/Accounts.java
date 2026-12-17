@@ -65,6 +65,58 @@ final class Accounts {
         return lvl;
     }
 
+    // ---- burn-rate forecast: samples of (time, 5h %) inside the current 5-hour window ----
+    static void sample(Context c, U u) {
+        if (u == null || u.h5 < 0) return;
+        SharedPreferences p = Prefs.get(c);
+        String k = "hist:" + u.name, v = p.getString(k, "");
+        if (!v.startsWith(u.r5 + "|")) v = u.r5 + "|";               // new window: start over
+        String[] parts = v.split("\\|", 2);
+        String samples = parts.length > 1 ? parts[1] : "";
+        String[] ss = samples.isEmpty() ? new String[0] : samples.split(";");
+        if (ss.length > 0 && ss[ss.length - 1].endsWith(":" + u.h5)) return;   // unchanged
+        StringBuilder b = new StringBuilder();
+        int from = Math.max(0, ss.length - 15);
+        for (int i = from; i < ss.length; i++) b.append(ss[i]).append(';');
+        b.append(System.currentTimeMillis()).append(':').append(u.h5);
+        p.edit().putString(k, u.r5 + "|" + b).apply();
+    }
+
+    /** When the 5-hour limit will run out at the recent pace (epoch ms), or 0 if not before the reset / not enough data. */
+    static long forecast(Context c, U u) {
+        if (u == null || u.h5 < 0 || u.r5 <= 0 || !u.fresh()) return 0;
+        String v = Prefs.get(c).getString("hist:" + u.name, "");
+        if (!v.startsWith(u.r5 + "|")) return 0;
+        String[] ss = v.substring(v.indexOf('|') + 1).split(";");
+        if (ss.length < 2) return 0;
+        try {
+            String[] a = ss[Math.max(0, ss.length - 6)].split(":"), z = ss[ss.length - 1].split(":");
+            long t0 = Long.parseLong(a[0]), t1 = Long.parseLong(z[0]);
+            int p0 = Integer.parseInt(a[1]), p1 = Integer.parseInt(z[1]);
+            if (t1 - t0 < 10 * 60_000L || p1 <= p0) return 0;
+            double perMs = (p1 - p0) / (double) (t1 - t0);
+            long hit = t1 + (long) ((100 - p1) / perMs);
+            return hit < u.r5 * 1000 - 10 * 60_000L ? hit : 0;
+        } catch (Exception e) { return 0; }
+    }
+
+    static boolean warnOnce(Context c, U u, String tag) {
+        String k = "warn" + tag + ":" + u.name + ":" + u.r5;
+        SharedPreferences p = Prefs.get(c);
+        if (p.getBoolean(k, false)) return false;
+        p.edit().putBoolean(k, true).apply();
+        return true;
+    }
+
+    static String timeText(Context c, long ms) { return android.text.format.DateFormat.getTimeFormat(c).format(new java.util.Date(ms)); }
+
+    static String countdown(long epochSec) {
+        long ms = epochSec * 1000 - System.currentTimeMillis();
+        if (ms <= 0) return "";
+        long m = ms / 60_000;
+        return m >= 60 ? (m / 60) + "h " + (m % 60) + "m" : m + "m";
+    }
+
     static String resetText(Context c, long epochSec) {
         if (epochSec <= 0) return "";
         return android.text.format.DateFormat.getTimeFormat(c).format(new java.util.Date(epochSec * 1000));

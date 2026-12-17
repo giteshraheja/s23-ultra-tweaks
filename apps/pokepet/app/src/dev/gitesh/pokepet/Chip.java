@@ -68,6 +68,7 @@ final class Chip {
         int sec = p.getInt(Prefs.CHIP_SEC, 30);
         String head = ev.label() + ev.verb() + (ev.durMs >= 60_000 && Ev.DONE.equals(ev.state) ? " · done in " + Ev.dur(ev.durMs) : "");
         String body = ev.text.isEmpty() ? (ev.needsYou() ? "Waiting for your answer" : "Reply ready") : ev.text;
+        if (ev.change != null && !ev.change.isEmpty()) body = "✎ " + ev.change + " · " + body;
         Notification.Builder b = new Notification.Builder(c, choice ? CH_ASK : CH)
             .setSmallIcon(R.drawable.ic_ball)
             .setContentTitle(head)
@@ -102,7 +103,7 @@ final class Chip {
             Intent rd = new Intent(c, ReplyActivity.class).putExtra("id", ev.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             b.addAction(new Notification.Action.Builder(null, "Read",
                 PendingIntent.getActivity(c, ev.id.hashCode(), rd, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
-            if (!ev.failed() && !"usage".equals(ev.src)) b.addAction(Replies.action(c, ev, false));
+            if (!ev.failed() && !"usage".equals(ev.src) && !"ctx".equals(ev.src)) b.addAction(Replies.action(c, ev, false));
             b.addAction(new Notification.Action.Builder(null, "Open " + appName(c, ev), openIntent(c, ev)).build());
         }
         Bitmap big = bitmap(sprite);
@@ -112,14 +113,16 @@ final class Chip {
     }
 
     /** Running timer chip while a Claude Code session works. */
-    static void working(Context c, Ev ev, long start) {
+    static void working(Context c, Ev ev, long start, String step) {
         if (!Prefs.get(c).getBoolean(Prefs.TIMER, true)) return;
         channel(c);
         String what = ev.label();
         Notification.Builder b = new Notification.Builder(c, CH_WORK)
             .setSmallIcon(R.drawable.ic_ball)
             .setContentTitle(what + " is working")
-            .setContentText("Started " + android.text.format.DateFormat.getTimeFormat(c).format(new java.util.Date(start)) + usageLine(c))
+            .setContentText(step != null ? step : "Started " + android.text.format.DateFormat.getTimeFormat(c).format(new java.util.Date(start)))
+            .setStyle(new Notification.BigTextStyle().bigText((step != null ? step + "\n" : "")
+                + "Started " + android.text.format.DateFormat.getTimeFormat(c).format(new java.util.Date(start)) + usageLine(c)))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(true)
@@ -139,7 +142,8 @@ final class Chip {
     static String usageLine(Context c) {
         Accounts.U u = Accounts.current(c);
         if (u == null || !u.fresh() || u.h5 < 0) return "";
-        return " · 5h " + u.h5 + "% used" + (u.d7 >= 0 ? " · week " + u.d7 + "%" : "");
+        long hit = Accounts.forecast(c, u);
+        return " · 5h " + u.h5 + "% used" + (hit > 0 ? " (full ≈" + Accounts.timeText(c, hit) + ")" : "") + (u.d7 >= 0 ? " · week " + u.d7 + "%" : "");
     }
 
     static void stopWorking(Context c, String sid) {

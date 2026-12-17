@@ -496,17 +496,18 @@ final class Overlay {
         String head = ev.label() + ev.verb() + (ev.durMs >= 60_000 && Ev.DONE.equals(ev.state) ? " · done in " + Ev.dur(ev.durMs) : "")
             + (unread.size() > 1 ? "  +" + (unread.size() - 1) : "");
         String body = ev.text.isEmpty() ? (ev.needsYou() ? "Waiting for your answer" : "Reply ready") : ev.text;
+        if (ev.change != null && !ev.change.isEmpty()) body = "✎ " + ev.change + "\n" + body;
         long ms = ev.hasChoice() ? 10 * 60_000L : p.getInt(Prefs.BUBBLE_SEC, 8) * 1000L;
         showBubble(head, body, ev, ms);
     }
 
     /** Plan usage warning: peek, bolt in the usage colour, bubble; not an unread reply. */
-    void note(Ev ev) {
+    void note(Ev ev, String title) {
         if (!attached || Prefs.quietNow(ctx)) return;
         if (tucked) { peeking = true; slideTo(visX(), null); }
         play(2500);
         h.postDelayed(() -> thunder(Usage.color(ctx, false), 2), tucked ? 260 : 0);
-        showBubble("Plan usage", ev.text, null, 9000);
+        showBubble(title, ev.text, null, 9000);
         restAlpha(true);
     }
 

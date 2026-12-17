@@ -27,6 +27,7 @@ public class PetService extends NotificationListenerService implements SharedPre
     private String lastSig;
     private final Map<String, Long> workStart = new HashMap<>();
     private final Map<String, Long> lastLoud = new HashMap<>();
+    private final Map<String, Ev> workEv = new HashMap<>();
 
     @Override public void onListenerConnected() {
         inst = this;
@@ -89,10 +90,12 @@ public class PetService extends NotificationListenerService implements SharedPre
         if (Ev.WORKING.equals(e.state)) {
             long start = System.currentTimeMillis();
             workStart.put(e.sid, start);
-            Chip.working(this, e, start);
+            workEv.put(e.sid, e);
+            Chip.working(this, e, start, null);
             if (ov != null) ov.working(e, true);
             return;
         }
+        workEv.remove(e.sid);
         Long started = workStart.remove(e.sid);
         if (started != null) { Chip.stopWorking(this, e.sid); e.durMs = System.currentTimeMillis() - started; }
         if ("cc".equals(e.src)) lastCc = System.currentTimeMillis();
@@ -138,12 +141,39 @@ public class PetService extends NotificationListenerService implements SharedPre
     void usageChanged() {
         Ev.showAcct = Accounts.many(this);
         Accounts.U u = Accounts.current(this);
+        Accounts.sample(this, u);
         int lvl = Accounts.crossed(this, u);
-        if (lvl == 0) return;
+        if (lvl == 0) {
+            long hit = Accounts.forecast(this, u);                // runs out before the reset at this pace: warn once per window
+            if (hit > 0 && u.h5 >= 40 && Accounts.warnOnce(this, u, "fc")) {
+                String txt = "At this pace the 5-hour limit runs out ≈" + Accounts.timeText(this, hit) + " (resets " + Accounts.resetText(this, u.r5) + ")";
+                Ev e = new Ev(Ev.DONE, "usage", "", txt, PetService.CLAUDE, null, "usage", "usage", System.currentTimeMillis());
+                if (ov != null) ov.note(e, "Plan usage");
+                Chip.post(this, e, Pets.load(this, p.getInt(Prefs.DEX, 25), p.getBoolean(Prefs.SHINY, false)));
+            }
+            return;
+        }
         String reset = Accounts.resetText(this, u.r5);
         String txt = lvl + "% of the 5-hour limit used" + (Ev.showAcct ? " (" + u.name + ")" : "") + (reset.isEmpty() ? "" : " · resets " + reset);
         Ev e = new Ev(Ev.DONE, "usage", "", txt, PetService.CLAUDE, null, "usage", "usage", System.currentTimeMillis());
-        if (ov != null) ov.note(e);
+        if (ov != null) ov.note(e, "Plan usage");
+        Chip.post(this, e, Pets.load(this, p.getInt(Prefs.DEX, 25), p.getBoolean(Prefs.SHINY, false)));
+    }
+
+    /** Live step line from the PreToolUse hook: shown in the working chip's notification. */
+    void step(String sid, String text) {
+        Long start = workStart.get(sid);
+        Ev w = workEv.get(sid);
+        if (start == null || w == null || text == null) return;
+        Chip.working(this, w, start, text);
+    }
+
+    /** Context window nearly full (once per session). */
+    void contextFull(String sid, int pct) {
+        Ev w = workEv.get(sid);
+        String txt = "Context " + pct + "% full" + (w != null && !w.title.isEmpty() ? " in " + w.title : "") + ": consider /compact or a fresh session";
+        Ev e = new Ev(Ev.DONE, "ctx", "", txt, PetService.CLAUDE, null, "ctx", "ctx:" + sid, System.currentTimeMillis());
+        if (ov != null) ov.note(e, "Context window");
         Chip.post(this, e, Pets.load(this, p.getInt(Prefs.DEX, 25), p.getBoolean(Prefs.SHINY, false)));
     }
 

@@ -52,7 +52,17 @@ case "$1" in
     [ -z "$txt" ] && txt=$(last_text "$(j '.transcript_path // empty')")
     st=done
     grep -qiE "usage limit|rate limit|limit reached|limit will reset|out of (usage|credits)" <<<"${txt:0:400}" && st=limit
-    send "$st" "$txt" "$(proj)" ;;
+    chg=""; T=${TMPDIR:-/tmp}; s=$(sid)
+    if [[ -n $s && -f $T/pokepet-lines-$s ]]; then
+      read -r a1 r1 < "$T/pokepet-lines-$s"; a0=0; r0=0; [[ -f $T/pokepet-lines0-$s ]] && read -r a0 r0 < "$T/pokepet-lines0-$s"
+      nf=0; [[ -s $T/pokepet-files-$s ]] && nf=$(grep -c . "$T/pokepet-files-$s")
+      da=$(( a1 - a0 )); dr=$(( r1 - r0 ))
+      if (( nf > 0 || da > 0 || dr > 0 )); then
+        (( nf > 0 )) && chg="$nf file$( (( nf > 1 )) && echo s) · "
+        chg+="+$da −$dr"
+      fi
+    fi
+    send "$st" "$txt" "$(proj)" "" ${chg:+--es chg64 $(printf '%s' "$chg" | base64 -w0)} ;;
   fail) # StopFailure: the turn ended with an API error
     in=$(cat)
     txt=$(j '[.error, .error_type, .message, .reason, .last_assistant_message] | map(select(. != null) | tostring) | join(": ")')
@@ -72,7 +82,38 @@ case "$1" in
     send "$st" "$(j '.message // "Claude needs you"')" "$(proj)" ;;
   prompt)
     in=$(cat)
+    T=${TMPDIR:-/tmp}; s=$(sid)
+    if [[ -n $s ]]; then
+      [[ -f $T/pokepet-lines-$s ]] && cp "$T/pokepet-lines-$s" "$T/pokepet-lines0-$s" || printf '0 0' > "$T/pokepet-lines0-$s"
+      : > "$T/pokepet-files-$s"
+    fi
     send working "" "$(proj)" ;;
+  step) # PreToolUse: what Claude is doing now (bash builtins; tells PokéPet at most every 10 s)
+    IFS= read -r -d '' in
+    T=${TMPDIR:-/tmp}; s=""; r='"session_id":[[:space:]]*"([A-Za-z0-9_-]+)"'; [[ $in =~ $r ]] && s=${BASH_REMATCH[1]}
+    tool=""; r='"tool_name":[[:space:]]*"([^"]+)"'; [[ $in =~ $r ]] && tool=${BASH_REMATCH[1]}
+    fp=""; r='"file_path":[[:space:]]*"([^"]+)"'; [[ $in =~ $r ]] && fp=${BASH_REMATCH[1]}
+    ds=""; r='"description":[[:space:]]*"([^"]{1,80})'; [[ $in =~ $r ]] && ds=${BASH_REMATCH[1]}
+    case $tool in
+      Edit|MultiEdit|Write|NotebookEdit)
+        what="Editing ${fp##*/}"
+        if [[ -n $s && -n $fp ]]; then
+          list=""; [[ -f $T/pokepet-files-$s ]] && list=$(<"$T/pokepet-files-$s")
+          [[ $'\n'$list$'\n' == *$'\n'$fp$'\n'* ]] || printf '%s\n' "$fp" >> "$T/pokepet-files-$s"
+        fi ;;
+      Read) what="Reading ${fp##*/}" ;;
+      Bash) r='"command":[[:space:]]*"([^"]{1,60})'; c=""; [[ $in =~ $r ]] && c=${BASH_REMATCH[1]}; what="Running: ${ds:-$c}" ;;
+      Grep|Glob) r='"pattern":[[:space:]]*"([^"]{1,40})'; p=""; [[ $in =~ $r ]] && p=${BASH_REMATCH[1]}; what="Searching $p" ;;
+      WebSearch|WebFetch) what="Searching the web" ;;
+      Agent|Task) what="Sub-agent: ${ds:-working}" ;;
+      *) what="${tool:-Working}" ;;
+    esac
+    now=$EPOCHSECONDS; last=0; [[ -n $s && -f $T/pokepet-step-$s ]] && IFS= read -r last < "$T/pokepet-step-$s"
+    (( now - last < 10 )) && exit 0
+    [[ -n $s ]] && printf '%s' "$now" > "$T/pokepet-step-$s"
+    b=$(printf '%s' "$what" | base64 -w0)
+    (su -c "am broadcast -n $CMP -a dev.gitesh.pokepet.EVENT --es state step --es src cc --es sid 'cc:${s:-cc}' --es b64 '$b'" </dev/null >/dev/null 2>&1 &)
+    exit 0 ;;
   ask) # PermissionRequest: Yes / No / Always on the phone while you are away from the terminal
     in=$(cat)
     command -v su >/dev/null || exit 0
@@ -121,11 +162,24 @@ case "$1" in
     re7='"seven_day"[^}]*"used_percentage":[[:space:]]*([0-9]+)'; [[ $in =~ $re7 ]] && d7=${BASH_REMATCH[1]}
     rr5='"five_hour"[^}]*"resets_at":[[:space:]]*([0-9]+)'; [[ $in =~ $rr5 ]] && r5=${BASH_REMATCH[1]}
     rr7='"seven_day"[^}]*"resets_at":[[:space:]]*([0-9]+)'; [[ $in =~ $rr7 ]] && r7=${BASH_REMATCH[1]}
-    line="⚡"; (( h5 >= 0 )) && line+=" 5h ${h5}%"; (( d7 >= 0 )) && line+=" · wk ${d7}%"
+    cx=-1; rcx='"used_percentage":[[:space:]]*([0-9]+),[[:space:]]*"remaining_percentage"'; [[ $in =~ $rcx ]] && cx=${BASH_REMATCH[1]}
+    sd=""; rsd='"session_id":[[:space:]]*"([A-Za-z0-9_-]+)"'; [[ $in =~ $rsd ]] && sd=${BASH_REMATCH[1]}
+    la=0; lr=0; rla='"total_lines_added":[[:space:]]*([0-9]+)'; rlr='"total_lines_removed":[[:space:]]*([0-9]+)'
+    [[ $in =~ $rla ]] && la=${BASH_REMATCH[1]}; [[ $in =~ $rlr ]] && lr=${BASH_REMATCH[1]}
+    T=${TMPDIR:-/tmp}
+    if [[ -n $sd ]]; then
+      lk="$la $lr"; ol=""; [[ -f $T/pokepet-lines-$sd ]] && IFS= read -r ol < "$T/pokepet-lines-$sd"
+      [[ $lk == "$ol" ]] || printf '%s' "$lk" > "$T/pokepet-lines-$sd"
+      if (( cx >= 85 )) && [[ ! -f $T/pokepet-ctx-$sd ]]; then   # once per session: context nearly full
+        : > "$T/pokepet-ctx-$sd"
+        (su -c "am broadcast -n $CMP -a dev.gitesh.pokepet.EVENT --es state ctx --es src cc --es sid 'cc:$sd' --ei ctx $cx" </dev/null >/dev/null 2>&1 &)
+      fi
+    fi
+    line="⚡"; (( h5 >= 0 )) && line+=" 5h ${h5}%"; (( d7 >= 0 )) && line+=" · wk ${d7}%"; (( cx >= 0 )) && line+=" · ctx ${cx}%"
     [[ $line == "⚡" ]] && line="⚡ PokéPet"
     printf '%s\n' "$line"
     (( h5 < 0 )) && exit 0
-    T=${TMPDIR:-/tmp}; f=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json; [[ -f $f ]] || f=$HOME/.claude.json
+    f=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json; [[ -f $f ]] || f=$HOME/.claude.json
     [[ -s $T/pokepet-acct && ! $f -nt $T/pokepet-acct ]] || acct >/dev/null
     a=""; [[ -s $T/pokepet-acct ]] && IFS= read -r a < "$T/pokepet-acct"
     key="$a|$h5|$d7"; old=""; [[ -f $T/pokepet-usage ]] && IFS= read -r old < "$T/pokepet-usage"
@@ -145,7 +199,7 @@ case "$1" in
       def strip: map(.hooks |= map(select((.command // "") | contains("pokepet-hook") | not))) | map(select(.hooks | length > 0));
       def add($ev; $arg; $t): .hooks[$ev] = (((.hooks[$ev] // []) | strip) + [{"hooks": [{"type": "command", "command": ($h + " " + $arg), "timeout": $t}]}]);
       if $mode == "install" then add("Stop"; "stop"; 5) | add("StopFailure"; "fail"; 5) | add("Notification"; "notify"; 5)
-        | add("UserPromptSubmit"; "prompt"; 5) | add("PermissionRequest"; "ask"; 600)
+        | add("UserPromptSubmit"; "prompt"; 5) | add("PermissionRequest"; "ask"; 600) | add("PreToolUse"; "step"; 5)
         | (if (.statusLine // null) == null or ((.statusLine.command // "") | contains("pokepet-hook"))
            then .statusLine = {"type": "command", "command": ($h + " status"), "padding": 0} else . end)
       elif ((.statusLine.command // "") | contains("pokepet-hook")) and $mode == "uninstall" and (.hooks | not) then del(.statusLine)
@@ -155,6 +209,6 @@ case "$1" in
     ' "$SETTINGS" > "$tmp" && jq -e . "$tmp" >/dev/null && cat "$tmp" > "$SETTINGS"
     rm -f "$tmp"
     jq -c '[(.hooks // {} | keys[]), (if .statusLine then "statusLine" else empty end)]' "$SETTINGS" ;;
-  *) echo "usage: pokepet-hook stop|fail|notify|prompt|ask|status|test|install|uninstall" >&2; exit 2 ;;
+  *) echo "usage: pokepet-hook stop|fail|notify|prompt|step|ask|status|test|install|uninstall" >&2; exit 2 ;;
 esac
 exit 0

@@ -228,7 +228,10 @@ public class SettingsActivity extends Activity {
             TextView an = text(u.name + (u.fresh() ? "" : "  (old)"), 14, fg, true);
             an.setPadding(0, dp(6), 0, 0);
             ac.addView(an);
-            ac.addView(bar("5 hours", u.h5, Accounts.resetText(this, u.r5)));
+            String rs = Accounts.resetText(this, u.r5);
+            String cd = Accounts.countdown(u.r5);
+            long hit = Accounts.forecast(this, u);
+            ac.addView(bar("5 hours", u.h5, rs + (cd.isEmpty() ? "" : " (in " + cd + ")") + (hit > 0 ? " · at this pace full ≈" + Accounts.timeText(this, hit) : "")));
             ac.addView(bar("Week", u.d7, u.r7 > 0 ? android.text.format.DateFormat.format("EEE HH:mm", u.r7 * 1000).toString() : ""));
         }
         if (!anyUsage) ac.addView(text("Shows up after the next Claude Code reply (it comes from the Claude Code status line; run  pokepet-hook install  if it never does).", 13, sub, false));

@@ -26,8 +26,12 @@ What it does
   Reply = "No, do this instead" passed to Claude. Opening Termux/Claude hands the question back to the terminal.
 - Typed replies: Claude app / Duet use their own inline reply; Claude Code replies are copied and the Claude app opens (paste).
 - Errors / usage limit: the pet faints (grey, lying down) until the next prompt.
+- While Claude works: the timer chip's notification shows the current step ("Editing Overlay.java", "Running: tests"),
+  refreshed at most every 10 s by a PreToolUse hook. On done: a change summary ("✎ 3 files · +120 −40", from
+  Claude Code's own line counts). Context window: one warning per session at 85 % ("consider /compact").
 - Plan usage per Claude account from the Claude Code status line (5-hour and weekly bars in settings, one card per account).
-  The bolt colour follows the 5-hour usage (yellow < 50 %, orange < 80 %, red < 95 %, purple); warnings at 80 % and 95 %.
+  The bolt colour follows the 5-hour usage (yellow < 50 %, orange < 80 %, red < 95 %, purple); warnings at 80 % and 95 %,
+  and a burn-rate forecast ("at this pace full ≈14:20") with the reset countdown.
 - Quiet hours (pet naps, no bubble/sound/chip; questions still show), evolution every 100 replies (Pichu → Pikachu → Raichu,
   Cosmog → … → Solgaleo), optional Pokémon cry (ringer on only), TalkBack actions (read, open, Yes/Always/No, tuck, settings).
 
@@ -40,6 +44,6 @@ Build: `bash build.sh` (Termux: javac, d8, aapt, apksigner). Sprites come from [
 (Showdown GIFs, HOME renders as fallback) at build time and are not committed; Pokémon art © Nintendo / Game Freak / The Pokémon Company.
 Personal fan project, not affiliated.
 
-Hooks: `pokepet-hook install` / `uninstall` (Stop, StopFailure, Notification, UserPromptSubmit, PermissionRequest and,
+Hooks: `pokepet-hook install` / `uninstall` (Stop, StopFailure, Notification, UserPromptSubmit, PermissionRequest, PreToolUse and,
 if you have none, the statusLine; edits `~/.claude/settings.json`, backup in `settings.json.pokepet.bak`),
 `pokepet-hook test "text"`.
