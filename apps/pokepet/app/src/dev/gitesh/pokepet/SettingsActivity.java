@@ -172,6 +172,8 @@ public class SettingsActivity extends Activity {
         bc.addView(slider("Letters in the status bar", Prefs.CHIP_LEN, 4, 20, 10, ""));
         bc.addView(slider("Status bar text stays for", Prefs.CHIP_SEC, 10, 120, 30, "s"));
         bc.addView(slider("Speech bubble stays for", Prefs.BUBBLE_SEC, 3, 20, 8, "s"));
+        bc.addView(sw("Smart: react only to long runs, questions and errors (short replies just update the badge)", Prefs.SMART, true, null));
+        bc.addView(slider("A run counts as long from", Prefs.LONG_SEC, 15, 600, 60, "s"));
         bc.addView(sw("Thunderbolt when Claude is done or needs you", Prefs.BOLT, true, null));
         bc.addView(sw("Running timer in the status bar while Claude Code works", Prefs.TIMER, true, null));
         bc.addView(sw("Short vibration on replies", Prefs.HAPTIC, true, null));

@@ -66,7 +66,7 @@ final class Chip {
         channel(c);
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         int sec = p.getInt(Prefs.CHIP_SEC, 30);
-        String head = ev.label() + ev.verb();
+        String head = ev.label() + ev.verb() + (ev.durMs >= 60_000 && Ev.DONE.equals(ev.state) ? " · done in " + Ev.dur(ev.durMs) : "");
         String body = ev.text.isEmpty() ? (ev.needsYou() ? "Waiting for your answer" : "Reply ready") : ev.text;
         Notification.Builder b = new Notification.Builder(c, choice ? CH_ASK : CH)
             .setSmallIcon(R.drawable.ic_ball)
@@ -85,7 +85,13 @@ final class Chip {
             .setColor(0xFFFFCB05)
             .setContentIntent(openIntent(c, ev))
             .setAutoCancel(true);
-        if (ev.ask != null) {
+        if (ev.isQuestion()) {
+            for (int k = 0; k < Math.min(3, ev.options.length); k++) {
+                Intent pi = new Intent(Answer.ACTION).setClass(c, Answer.class).putExtra("id", ev.ask).putExtra("ans", "pick").putExtra("label", ev.options[k]);
+                b.addAction(new Notification.Action.Builder(null, ev.options[k].length() > 22 ? ev.options[k].substring(0, 21) + "…" : ev.options[k],
+                    PendingIntent.getBroadcast(c, (ev.ask + k).hashCode(), pi, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
+            }
+        } else if (ev.ask != null) {
             b.addAction(new Notification.Action.Builder(null, "Yes", answer(c, ev.ask, "allow")).build());
             b.addAction(new Notification.Action.Builder(null, "No", answer(c, ev.ask, "deny")).build());
             b.addAction(Replies.action(c, ev, true));

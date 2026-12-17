@@ -78,20 +78,35 @@ case "$1" in
     command -v su >/dev/null || exit 0
     su -c "$LOOKING" 2>/dev/null && exit 0          # you are looking: normal dialog
     tool=$(j '.tool_name // "a tool"')
-    detail=$(j '.tool_input | (.command // .file_path // .url // .pattern // .description // (tostring)) | tostring' | tr '\n' ' ' | head -c 300)
-    sugg=$(jq -c '.permission_suggestions // []' <<<"$in" 2>/dev/null)
     id="cc$(date +%s)$RANDOM"
-    always=""; [ -n "$sugg" ] && [ "$sugg" != "[]" ] && always="--ez always true"
+    extra=""; q=""
+    if [ "$tool" = AskUserQuestion ]; then
+      # one single-choice question: its options become buttons on the phone; anything else stays in the terminal
+      [ "$(j '.tool_input.questions | length')" = 1 ] || exit 0
+      [ "$(j '.tool_input.questions[0].multiSelect // false')" = true ] && exit 0
+      q=$(j '.tool_input.questions[0].question')
+      opts=$(j '[.tool_input.questions[0].options[].label] | join("\u001f")')
+      [ -n "$opts" ] || exit 0
+      detail=$q; sugg="[]"
+      extra="--es opts64 $(printf '%s' "$opts" | base64 -w0)"
+    else
+      detail=$(j '.tool_input | (.command // .file_path // .url // .pattern // .description // (tostring)) | tostring' | tr '\n' ' ' | head -c 300)
+      sugg=$(jq -c '.permission_suggestions // []' <<<"$in" 2>/dev/null)
+      [ -n "$sugg" ] && [ "$sugg" != "[]" ] && extra="--ez always true"
+      detail="$tool: $detail"
+    fi
     touch "$MARK"
-    send input "$tool: $detail" "$(proj)" "$id" $always
+    send input "$detail" "$(proj)" "$id" $extra
     F=$ANS/$id
     ans=$(su -c "i=0; while [ \$i -lt $ASK_WAIT ]; do
         if [ -f $F ]; then cat $F; rm -f $F; exit 0; fi
         if [ \$((i % 2)) = 1 ] && { $LOOKING; }; then echo looking; exit 0; fi
         sleep 1; i=\$((i+1)); done; echo timeout" 2>/dev/null)
     rm -f "$MARK"
-    msg=""; case "$ans" in deny*$'\n'*) msg=${ans#*$'\n'}; ans=deny ;; esac
+    msg=""; case "$ans" in deny*$'\n'*|pick*$'\n'*) msg=${ans#*$'\n'}; ans=${ans%%$'\n'*} ;; esac
     case "$ans" in
+      pick)   jq -cn --argjson ti "$(jq -c '.tool_input' <<<"$in")" --arg q "$q" --arg a "$msg" \
+                '{hookSpecificOutput:{hookEventName:"PermissionRequest",decision:{behavior:"allow",updatedInput:($ti + {answers:{($q):$a}})}}}' ;;
       allow)  printf '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}\n' ;;
       always) jq -cn --argjson s "${sugg:-[]}" '{hookSpecificOutput:{hookEventName:"PermissionRequest",decision:{behavior:"allow",updatedPermissions:$s}}}' ;;
       deny)   jq -cn --arg m "${msg:+The user replied from the phone instead of allowing: $msg}" \

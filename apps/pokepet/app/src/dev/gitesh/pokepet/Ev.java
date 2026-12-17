@@ -20,6 +20,15 @@ final class Ev {
     /** Claude account this came from (shown only when more than one account is known). */
     String acct;
     static boolean showAcct;
+    /** How long Claude worked on this (from the prompt to the reply), or 0 if unknown. */
+    long durMs;
+    /** Claude asks a question: its answer options (tap one = the answer). */
+    String[] options;
+
+    static String dur(long ms) {
+        long s = ms / 1000;
+        return s >= 3600 ? (s / 3600) + "h " + (s % 3600 / 60) + "m" : s >= 60 ? (s / 60) + "m " + (s % 60) + "s" : s + "s";
+    }
 
     Ev(String state, String src, String title, String text, String pkg, PendingIntent open, String key) {
         this(state, src, title, text, pkg, open, key, null, System.currentTimeMillis());
@@ -40,6 +49,7 @@ final class Ev {
     }
 
     boolean hasChoice() { return ask != null || (actions != null && actions.length > 0); }
+    boolean isQuestion() { return ask != null && options != null && options.length > 0; }
     boolean needsYou() { return INPUT.equals(state); }
     boolean failed() { return ERROR.equals(state) || LIMIT.equals(state); }
 
@@ -74,7 +84,7 @@ final class Ev {
     /** "replied" / "needs you" / ... for bubble headers. */
     String verb() {
         switch (state) {
-            case INPUT: return " needs you";
+            case INPUT: return options != null ? " asks" : " needs you";
             case ERROR: return " hit an error";
             case LIMIT: return " hit a usage limit";
             default: return "";

@@ -18,6 +18,10 @@ What it does
   hold = settings. Tap the bubble = the whole reply (markdown, Copy, Reply).
 - Several sessions: the pet shows a number; tap for the list. Working: a running timer chip ("Claude Code · htm is working",
   with plan usage). Bursts from the same session within 2 minutes stay gentle (bubble only, no bolt/buzz/sound).
+- Smart filter (default on): loud only for Claude Code runs of 1 min or more ("done in 4m 12s"), questions and errors;
+  shorter replies just update the badge. Threshold in settings.
+- Claude asks you something (AskUserQuestion, one single-choice question): the options are buttons on the pet, the
+  pop-up and the reply sheet; your tap is the answer. Several questions or multi-select stay in the terminal.
 - Needs permission (Claude Code, when you are not in Termux/Claude): pop-up Yes · No · Reply, bubble Yes · Always · No.
   Reply = "No, do this instead" passed to Claude. Opening Termux/Claude hands the question back to the terminal.
 - Typed replies: Claude app / Duet use their own inline reply; Claude Code replies are copied and the Claude app opens (paste).

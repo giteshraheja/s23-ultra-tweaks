@@ -108,9 +108,18 @@ public class ReplyActivity extends Activity {
         if (live != null && live.ask != null && PetService.inst != null && PetService.inst.overlay() != null
             && PetService.inst.overlay().unread.containsValue(live)) {
             final String id = live.ask;
+            if (live.isQuestion()) {
+                btns.setOrientation(LinearLayout.VERTICAL);
+                for (String o : live.options) {
+                    Button ob = btn(o, 0xFF2F9E44, 0xFFFFFFFF, v -> { Answer.send(this, id, "pick", o); finish(); });
+                    ob.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+                    btns.addView(ob);
+                }
+            } else {
             btns.addView(btn("Yes", 0xFF2F9E44, 0xFFFFFFFF, v -> { Answer.send(this, id, "allow"); finish(); }));
             if (live.always) btns.addView(btn("Always", 0xFF1971C2, 0xFFFFFFFF, v -> { Answer.send(this, id, "always"); finish(); }));
             btns.addView(btn("No", 0xFFE03131, 0xFFFFFFFF, v -> { Answer.send(this, id, "deny"); finish(); }));
+            }
         } else {
             btns.addView(btn("Copy", 0xFFFFCB05, 0xFF1B1B1F, v -> {
                 getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Claude reply", ev.full));

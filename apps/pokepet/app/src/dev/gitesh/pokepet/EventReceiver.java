@@ -39,6 +39,11 @@ public class EventReceiver extends BroadcastReceiver {
         e.ask = askId;
         e.acct = acct;
         e.always = askId != null && i.getBooleanExtra("always", false);
+        String o64 = i.getStringExtra("opts64");
+        if (askId != null && o64 != null) try {
+            String all = new String(Base64.decode(o64, Base64.DEFAULT), "UTF-8");
+            if (!all.isEmpty()) e.options = all.split("\u001f");
+        } catch (Exception ignored) {}
         PetService.deliver(c, e);
     }
 }

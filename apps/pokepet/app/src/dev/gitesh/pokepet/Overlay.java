@@ -493,7 +493,8 @@ final class Overlay {
     }
 
     private void showEvent(Ev ev) {
-        String head = ev.label() + ev.verb() + (unread.size() > 1 ? "  +" + (unread.size() - 1) : "");
+        String head = ev.label() + ev.verb() + (ev.durMs >= 60_000 && Ev.DONE.equals(ev.state) ? " · done in " + Ev.dur(ev.durMs) : "")
+            + (unread.size() > 1 ? "  +" + (unread.size() - 1) : "");
         String body = ev.text.isEmpty() ? (ev.needsYou() ? "Waiting for your answer" : "Reply ready") : ev.text;
         long ms = ev.hasChoice() ? 10 * 60_000L : p.getInt(Prefs.BUBBLE_SEC, 8) * 1000L;
         showBubble(head, body, ev, ms);
@@ -581,12 +582,29 @@ final class Overlay {
     private void fillChoices(Ev ev) {
         choices.removeAllViews();
         if (ev == null || !ev.hasChoice()) { choices.setVisibility(View.GONE); return; }
-        if (ev.ask != null) {
+        if (ev.isQuestion()) {
             final String id = ev.ask;
+            choices.setOrientation(LinearLayout.VERTICAL);
+            int accent = Pets.accent(p.getInt(Prefs.DEX, 25));
+            for (int k = 0; k < Math.min(4, ev.options.length); k++) {
+                final String label = ev.options[k];
+                Button b = choice(label, k == 0 ? 0xFF2F9E44 : accent, v -> Answer.send(ctx, id, "pick", label));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                lp.setMargins(0, dp(6), 0, 0);
+                b.setLayoutParams(lp);
+                b.setMinHeight(dp(44));
+                b.setMaxLines(2);
+                b.setPadding(dp(12), dp(6), dp(12), dp(6));
+                choices.addView(b);
+            }
+        } else if (ev.ask != null) {
+            final String id = ev.ask;
+            choices.setOrientation(LinearLayout.HORIZONTAL);
             choices.addView(choice("Yes", 0xFF2F9E44, v -> Answer.send(ctx, id, "allow")));
             if (ev.always) choices.addView(choice("Always", 0xFF1971C2, v -> Answer.send(ctx, id, "always")));
             choices.addView(choice("No", 0xFFE03131, v -> Answer.send(ctx, id, "deny")));
         } else {
+            choices.setOrientation(LinearLayout.HORIZONTAL);
             int k = 0;
             for (Notification.Action a : ev.actions) {
                 if (a.getRemoteInputs() != null || a.actionIntent == null || k++ >= 3) continue;

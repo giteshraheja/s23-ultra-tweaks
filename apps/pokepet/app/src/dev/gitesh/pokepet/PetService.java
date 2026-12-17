@@ -93,7 +93,8 @@ public class PetService extends NotificationListenerService implements SharedPre
             if (ov != null) ov.working(e, true);
             return;
         }
-        if (workStart.remove(e.sid) != null) Chip.stopWorking(this, e.sid);
+        Long started = workStart.remove(e.sid);
+        if (started != null) { Chip.stopWorking(this, e.sid); e.durMs = System.currentTimeMillis() - started; }
         if ("cc".equals(e.src)) lastCc = System.currentTimeMillis();
         Store.save(this, e);
         Usage.bump(this, e);
@@ -103,9 +104,12 @@ public class PetService extends NotificationListenerService implements SharedPre
         long now = System.currentTimeMillis();
         Long prev = lastLoud.get(e.sid);
         boolean gentle = !e.hasChoice() && !e.failed() && prev != null && now - prev < 120_000;   // bursts (loops, pings)
-        if (!quiet && !gentle && !night) lastLoud.put(e.sid, now);
-        if (ov != null) ov.react(e, quiet, night, gentle);
-        if (!quiet) {
+        // Smart filter: a short Claude Code turn (known to be under the threshold) only updates the badge
+        boolean small = p.getBoolean(Prefs.SMART, true) && Ev.DONE.equals(e.state) && !e.hasChoice()
+            && e.durMs > 0 && e.durMs < p.getInt(Prefs.LONG_SEC, 60) * 1000L;
+        if (!quiet && !gentle && !night && !small) lastLoud.put(e.sid, now);
+        if (ov != null) ov.react(e, quiet, night || small, gentle);
+        if (!quiet && !small) {
             Chip.post(this, e, Pets.load(this, dex, p.getBoolean(Prefs.SHINY, false)));
             if (!night && !gentle && !e.failed()) Cry.play(this, dex);
         }
