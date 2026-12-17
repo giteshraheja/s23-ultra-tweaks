@@ -14,7 +14,8 @@ What it does
   One launcher icon: opens settings; long-press it for "Call pet". The Quick Settings tile also calls / tucks the pet.
 - Reply: the pet peeks out, animates, a thunderbolt bursts around it and a speech bubble (light/dark, type-coloured accent,
   tail pointing at the pet) shows the first lines. A Live Update chip shows the first letters in the status bar.
-  Tap the pet = open the Claude app (then Duet, then Termux). Tap the bubble = the whole reply (markdown, Copy, Reply).
+  Tap the pet = open the Claude app (then Duet, then Termux) for the newest reply; double-tap = the whole last reply;
+  hold = settings. Tap the bubble = the whole reply (markdown, Copy, Reply).
 - Several sessions: the pet shows a number; tap for the list. Working: a running timer chip ("Claude Code · htm is working",
   with plan usage). Bursts from the same session within 2 minutes stay gentle (bubble only, no bolt/buzz/sound).
 - Needs permission (Claude Code, when you are not in Termux/Claude): pop-up Yes · No · Reply, bubble Yes · Always · No.

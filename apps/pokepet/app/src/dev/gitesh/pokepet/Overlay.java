@@ -743,6 +743,32 @@ final class Overlay {
         }, 4200);
     }
 
+    /** Most recent reply: the newest unread one, else the newest stored one. */
+    private Ev lastReply() {
+        Ev l = latest();
+        if (l != null) return l;
+        List<Ev> r = Store.recent(ctx, 1);
+        return r.isEmpty() ? null : r.get(0);
+    }
+
+    private final Runnable singleTap = this::tap;
+    private long lastUp;
+
+    /** Finger lifted without moving: wait a moment to tell a tap from a double-tap (a tucked pet comes out at once). */
+    private void tapUp() {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (tucked && !peeking) { tap(); return; }
+        if (now - lastUp < ViewConfiguration.getDoubleTapTimeout()) {
+            h.removeCallbacks(singleTap);
+            lastUp = 0;
+            doubleTap();
+            return;
+        }
+        lastUp = now;
+        h.postDelayed(singleTap, ViewConfiguration.getDoubleTapTimeout());
+    }
+
+    /** Tap: open the app (Claude app > Duet > Termux) of the reply; with several waiting, the list first. */
     private void tap() {
         if (tucked && !peeking) {
             setTucked(false);
@@ -751,11 +777,24 @@ final class Overlay {
             return;
         }
         if (unread.size() > 1) { if (bubbleOn && rows.getVisibility() == View.VISIBLE) openApp(latest()); else showList(); return; }
-        if (!unread.isEmpty()) { openApp(latest()); return; }
-        if (fainted) { setFaint(false); return; }
-        play(2400);
-        Cry.play(ctx, p.getInt(Prefs.DEX, 25));
-        showBubble(Pets.name(p.getInt(Prefs.DEX, 25)), Pets.cry(p.getInt(Prefs.DEX, 25)), null, 1800);
+        if (fainted && unread.isEmpty()) setFaint(false);
+        play(1200);
+        Ev l = lastReply();
+        if (l != null) { openApp(l); return; }
+        try { ctx.startActivity(Chip.appIntent(ctx, new Ev(Ev.DONE, "cc", "", "", null, null, null))); } catch (Throwable ignored) {}
+    }
+
+    /** Double-tap: the whole last reply. */
+    private void doubleTap() {
+        Ev l = lastReply();
+        if (l == null) {
+            play(2000);
+            Cry.play(ctx, p.getInt(Prefs.DEX, 25));
+            showBubble(Pets.name(p.getInt(Prefs.DEX, 25)), "No replies yet. Tap opens Claude, hold opens settings.", null, 2500);
+            return;
+        }
+        play(1200);
+        read(l);
     }
 
     private void openSettings() {
@@ -771,7 +810,7 @@ final class Overlay {
             info.setClassName(Button.class.getName());
             Ev l = latest();
             info.addAction(new AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK,
-                tucked && !peeking ? "bring the pet out" : l != null ? "open " + l.label() : "say hi"));
+                tucked && !peeking ? "bring the pet out" : l != null ? "open " + l.label() : "open Claude"));
             info.addAction(new AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, "open pet settings"));
             if (l != null) {
                 info.addAction(new AccessibilityNodeInfo.AccessibilityAction(A_READ, "Read the full reply"));
@@ -840,7 +879,7 @@ final class Overlay {
                     float vx = 0;
                     if (vt != null) { vt.addMovement(e); vt.computeCurrentVelocity(1000); vx = vt.getXVelocity(); vt.recycle(); vt = null; }
                     if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) { hideTrash(); settle(0); return true; }
-                    if (!moved) { if (!longDone) { v.performClick(); tap(); } return true; }
+                    if (!moved) { if (!longDone) { v.performClick(); tapUp(); } return true; }
                     if (nearTrash()) { dismiss(); return true; }
                     hideTrash();
                     settle(vx);
